@@ -32,3 +32,28 @@ def test_span_bounds_from_words():
     start, end = span_bounds(words, "1969 NASA")
     assert start == 0.2
     assert end == 1.0
+
+
+def test_span_bounds_ignores_word_punctuation_and_case():
+    words = [
+        {"word": "the", "start": 3.4, "end": 3.5},
+        {"word": "mission", "start": 3.5, "end": 3.9},
+        {"word": "cost", "start": 3.9, "end": 4.2},
+        {"word": "25", "start": 4.2, "end": 4.5},
+        {"word": "billion", "start": 4.5, "end": 4.9},
+        {"word": "dollars.", "start": 4.9, "end": 5.4},
+    ]
+    assert span_bounds(words, "cost 25 billion dollars") == (3.9, 5.4)
+    assert span_bounds(words, "The mission") == (3.4, 3.9)
+
+
+def test_span_bounds_repeated_span_prefers_occurrence_near_hint():
+    words = [
+        {"word": "prices", "start": 1.0, "end": 1.4},
+        {"word": "doubled", "start": 1.4, "end": 1.9},
+        {"word": "and", "start": 50.0, "end": 50.2},
+        {"word": "prices", "start": 50.2, "end": 50.6},
+        {"word": "doubled", "start": 50.6, "end": 51.0},
+    ]
+    assert span_bounds(words, "prices doubled") == (1.0, 1.9)
+    assert span_bounds(words, "prices doubled", near=50.0) == (50.2, 51.0)

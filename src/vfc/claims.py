@@ -69,9 +69,13 @@ def parse_claims(
             continue
         if fold_whitespace(span) not in full:
             continue
-        bounds = span_bounds(words, span)
         start = item.get("start")
         end = item.get("end")
+        try:
+            hint = float(start) if start is not None else None
+        except (TypeError, ValueError):
+            hint = None
+        bounds = span_bounds(words, span, near=hint)
         if bounds is not None:
             start, end = bounds
         if start is None or end is None:

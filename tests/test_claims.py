@@ -109,3 +109,13 @@ def test_near_duplicate_claims_merge_and_do_not_consume_the_cap():
     assert claims[0].end == 3.0
     assert "25 billion" in claims[1].text
     assert len(dedupe_claims(claims)) == 2
+
+
+def test_parse_claims_times_span_ending_on_punctuated_word():
+    raw = json.dumps(
+        {"claims": [{"text": "The mission cost 25 billion dollars.",
+                     "transcript_span": "the mission cost 25 billion dollars"}]}
+    )
+    claims = parse_claims(raw, _transcript())
+    assert len(claims) == 1
+    assert (claims[0].start, claims[0].end) == (3.4, 5.4)

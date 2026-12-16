@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import string
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -42,18 +43,35 @@ def youtube_deep_link(url: str, start_seconds: float) -> str | None:
     return f"https://www.youtube.com/watch?v={video_id}&t={t}s"
 
 
+def _norm(token: str) -> str:
+    """Compare words without case or surrounding punctuation ("Moon." == "moon")."""
+    stripped = token.strip(string.punctuation + "“”‘’«»…–—")
+    return (stripped or token).casefold()
+
+
 def _tokens(text: str) -> list[str]:
-    return text.split()
+    return [_norm(token) for token in text.split()]
 
 
-def span_bounds(words: list[dict[str, Any]], span: str) -> tuple[float, float] | None:
-    """Return start/end of the first word sequence that equals span."""
+def span_bounds(
+    words: list[dict[str, Any]], span: str, near: float | None = None
+) -> tuple[float, float] | None:
+    """Return start/end of the word sequence that equals span.
+
+    When the span occurs more than once, pick the occurrence whose start is
+    closest to ``near`` (if given), else the first one.
+    """
     target = _tokens(span.strip())
     if not target:
         return None
-    tokens = [str(word.get("word", "")) for word in words]
+    tokens = [_norm(str(word.get("word", "")).strip()) for word in words]
     n = len(target)
+    best: tuple[float, float] | None = None
     for i in range(0, len(tokens) - n + 1):
         if tokens[i : i + n] == target:
-            return float(words[i]["start"]), float(words[i + n - 1]["end"])
-    return None
+            bounds = float(words[i]["start"]), float(words[i + n - 1]["end"])
+            if near is None:
+                return bounds
+            if best is None or abs(bounds[0] - near) < abs(best[0] - near):
+                best = bounds
+    return best
