@@ -11,7 +11,17 @@ def quote_in_page(quote: str, page_text: str) -> bool:
     folded = fold_whitespace(quote)
     if not folded:
         return False
-    return folded in fold_whitespace(page_text)
+    page = fold_whitespace(page_text)
+    # Word-for-word: a hit must not start or end in the middle of a page word.
+    start = page.find(folded)
+    while start >= 0:
+        end = start + len(folded)
+        cut_before = folded[0].isalnum() and start > 0 and page[start - 1].isalnum()
+        cut_after = folded[-1].isalnum() and end < len(page) and page[end].isalnum()
+        if not cut_before and not cut_after:
+            return True
+        start = page.find(folded, start + 1)
+    return False
 
 
 def filter_quotes(

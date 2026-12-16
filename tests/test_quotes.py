@@ -42,3 +42,11 @@ def test_whitespace_folded_still_verbatim_words():
 def test_unknown_url_dropped():
     evidence = [{"url": "https://not-fetched.test", "quote": "twelve astronauts"}]
     assert filter_quotes(evidence, {"https://example.test/apollo": PAGE}) == []
+
+
+def test_quote_must_match_whole_words():
+    page = "The astronauts returned safely."
+    evidence = [{"url": "https://example.test/a", "quote": "stronauts returned saf"}]
+    assert filter_quotes(evidence, {"https://example.test/a": page}) == []
+    evidence = [{"url": "https://example.test/a", "quote": "astronauts returned safely."}]
+    assert len(filter_quotes(evidence, {"https://example.test/a": page})) == 1
