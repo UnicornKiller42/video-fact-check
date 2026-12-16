@@ -39,6 +39,18 @@ confidence is between 0 and 1.
 VERDICTS = {"supported", "contradicted", "misleading", "unverifiable"}
 
 
+def transcript_cache_key(source: str) -> str:
+    """URLs key on themselves; local files on resolved path, size and mtime."""
+    if source.startswith("http://") or source.startswith("https://"):
+        return source
+    path = Path(source)
+    try:
+        stat = path.stat()
+    except OSError:
+        return source
+    return f"file:{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}"
+
+
 def estimate_calls(
     *,
     transcript_cached: bool,
@@ -119,7 +131,7 @@ def run(
         provider_name = resolve_provider(provider)
         model_name = model or default_model(provider_name)
 
-    transcript_key = source
+    transcript_key = transcript_cache_key(source)
     cached_transcript = cache.has("transcript", transcript_key)
     use_api = bool(os.environ.get("OPENAI_API_KEY"))
     if dry_run:
@@ -175,7 +187,8 @@ def run(
                     page = fetch_page(url)
                 except Exception:
                     page = ""
-                cache.set("page", url, page)
+                else:
+                    cache.set("page", url, page)
             pages[url] = page or ""
             passages.append(
                 {
