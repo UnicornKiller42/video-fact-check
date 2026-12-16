@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from vfc.claims import parse_claims
+from vfc.claims import dedupe_claims, parse_claims
 
 FIXTURE = Path(__file__).parent / "fixtures" / "transcript.json"
 
@@ -75,3 +75,37 @@ def test_parse_claims_rejects_opinions():
         }
     )
     assert parse_claims(raw, _transcript()) == []
+
+
+def test_near_duplicate_claims_merge_and_do_not_consume_the_cap():
+    raw = json.dumps(
+        {
+            "claims": [
+                {
+                    "text": "NASA landed twelve astronauts on the Moon.",
+                    "transcript_span": "NASA landed twelve astronauts on the Moon",
+                    "start": 0.6,
+                    "end": 3.0,
+                },
+                {
+                    "text": "Twelve astronauts landed on the Moon.",
+                    "transcript_span": "landed twelve astronauts on the Moon",
+                    "start": 1.0,
+                    "end": 3.0,
+                },
+                {
+                    "text": "The mission cost 25 billion dollars.",
+                    "transcript_span": "the mission cost 25 billion dollars.",
+                    "start": 3.4,
+                    "end": 5.4,
+                },
+            ]
+        }
+    )
+    claims = parse_claims(raw, _transcript(), max_claims=2)
+    assert len(claims) == 2
+    assert "twelve astronauts" in claims[0].text.lower()
+    assert claims[0].start == 0.6
+    assert claims[0].end == 3.0
+    assert "25 billion" in claims[1].text
+    assert len(dedupe_claims(claims)) == 2

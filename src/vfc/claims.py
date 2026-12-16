@@ -84,6 +84,60 @@ def parse_claims(
                 end=float(end),
             )
         )
-        if max_claims is not None and len(claims) >= max_claims:
-            break
-    return claims
+    return dedupe_claims(claims)[: max_claims if max_claims is not None else None]
+
+
+def _tokens(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    stop = {"the", "a", "an", "of", "to", "and", "in", "on", "for", "was", "were"}
+    kept = {word for word in words if word not in stop}
+    return kept or set(words)
+
+
+def _near_duplicate(left: Claim, right: Claim) -> bool:
+    left_tokens = _tokens(left.text)
+    right_tokens = _tokens(right.text)
+    if not left_tokens or not right_tokens:
+        return False
+    overlap = len(left_tokens & right_tokens)
+    union = len(left_tokens | right_tokens)
+    jaccard = overlap / union
+    smaller, larger = (
+        (left_tokens, right_tokens)
+        if len(left_tokens) <= len(right_tokens)
+        else (right_tokens, left_tokens)
+    )
+    contained = smaller <= larger and len(smaller) / len(larger) >= 0.75
+    close_in_time = min(left.end, right.end) >= max(left.start, right.start) or abs(
+        left.start - right.start
+    ) <= 15
+    if not close_in_time:
+        return False
+    return jaccard >= 0.6 or contained
+
+
+def _merge(left: Claim, right: Claim) -> Claim:
+    text = left.text if len(left.text) >= len(right.text) else right.text
+    span = (
+        left.transcript_span
+        if len(left.transcript_span) >= len(right.transcript_span)
+        else right.transcript_span
+    )
+    return Claim(
+        text=text,
+        transcript_span=span,
+        start=min(left.start, right.start),
+        end=max(left.end, right.end),
+    )
+
+
+def dedupe_claims(claims: list[Claim]) -> list[Claim]:
+    kept: list[Claim] = []
+    for claim in claims:
+        for index, previous in enumerate(kept):
+            if _near_duplicate(previous, claim):
+                kept[index] = _merge(previous, claim)
+                break
+        else:
+            kept.append(claim)
+    return kept
