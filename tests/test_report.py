@@ -63,3 +63,37 @@ def test_disclaimer_when_no_claims():
     assert DISCLAIMER in render_markdown(empty)
     assert render_json(empty)["disclaimer"] == DISCLAIMER
     assert render_json(empty)["claims"] == []
+
+
+def _md_with(url, quote, source="clip.mp4"):
+    report = {
+        "input": source,
+        "claims": [
+            {
+                "text": "Claim.",
+                "start": 0,
+                "end": 1,
+                "verdict": "supported",
+                "evidence": [{"url": url, "quote": quote}],
+            }
+        ],
+    }
+    return render_markdown(report)
+
+
+def test_markdown_link_survives_parens_and_spaces():
+    url = "https://en.wikipedia.org/wiki/Apollo_(program) x"
+    md = _md_with(url, "")
+    assert f"[{url}]({url})" not in md
+    assert "<https://en.wikipedia.org/wiki/Apollo_(program)%20x>" in md
+
+
+def test_markdown_multiline_quote_stays_in_blockquote():
+    md = _md_with("https://example.test/a", "line one\n# not a heading\nline three")
+    assert "  > line one\n  > # not a heading\n  > line three" in md
+    assert "\n# not a heading" not in md
+
+
+def test_markdown_input_with_backtick_uses_longer_fence():
+    md = _md_with("https://example.test/a", "", source="my`clip.mp4")
+    assert "Input: `` my`clip.mp4 ``" in md

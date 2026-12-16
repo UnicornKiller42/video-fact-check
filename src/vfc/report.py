@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from typing import Any
+from urllib.parse import quote
 
 from vfc.timestamps import format_timestamp, youtube_deep_link
 
@@ -42,8 +44,26 @@ def _stamp_link(report: dict[str, Any], start: float, label: str) -> tuple[str, 
     )
 
 
+def _md_code(text: str) -> str:
+    """Inline code span that survives backticks in the text."""
+    if "`" not in text:
+        return f"`{text}`"
+    longest = max(len(run) for run in re.findall(r"`+", text))
+    fence = "`" * (longest + 1)
+    return f"{fence} {text} {fence}"
+
+
+def _md_autolink(url: str) -> str:
+    """<url> autolink; spaces, angle brackets and controls are percent-encoded."""
+    return "<" + quote(url, safe="/:?#[]@!$&'()*+,;=%~") + ">"
+
+
+def _md_blockquote(text: str, indent: str = "  ") -> list[str]:
+    return [f"{indent}> {line}".rstrip() for line in str(text).splitlines() or [""]]
+
+
 def render_markdown(report: dict[str, Any]) -> str:
-    lines = ["# Fact-check report", "", DISCLAIMER, "", f"Input: `{report.get('input', '')}`", ""]
+    lines = ["# Fact-check report", "", DISCLAIMER, "", f"Input: {_md_code(str(report.get('input', '')))}", ""]
     claims = report.get("claims") or []
     if not claims:
         lines.append("No checkable claims.")
@@ -73,9 +93,9 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append("Sources:")
             lines.append("")
             for item in evidence:
-                lines.append(f"- [{item.get('url')}]({item.get('url')})")
+                lines.append(f"- {_md_autolink(str(item.get('url') or ''))}")
                 if item.get("quote"):
-                    lines.append(f"  > {item['quote']}")
+                    lines.extend(_md_blockquote(item["quote"]))
             lines.append("")
     lines.append(
         "Verdicts are model judgments over retrieved pages. "
