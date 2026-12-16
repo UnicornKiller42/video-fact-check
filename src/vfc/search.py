@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
@@ -35,19 +36,42 @@ def html_to_text(html: str) -> str:
     return " ".join(part.strip() for part in parser.parts if part.strip())
 
 
-def search_backend() -> str:
+def resolve_search(choice: str | None = None) -> str:
+    """Pick a search backend. DuckDuckGo is never the silent fallback."""
+    picked = (choice or "").strip().lower() or None
+    if picked == "duckduckgo":
+        return "duckduckgo"
+    if picked == "tavily":
+        if not os.environ.get("TAVILY_API_KEY"):
+            raise SystemExit("TAVILY_API_KEY is not set.")
+        return "tavily"
+    if picked == "brave":
+        if not (os.environ.get("BRAVE_API_KEY") or os.environ.get("BRAVE_SEARCH_API_KEY")):
+            raise SystemExit("BRAVE_API_KEY is not set.")
+        return "brave"
+    if picked:
+        raise SystemExit("search must be tavily, brave, or duckduckgo")
     if os.environ.get("TAVILY_API_KEY"):
         return "tavily"
     if os.environ.get("BRAVE_API_KEY") or os.environ.get("BRAVE_SEARCH_API_KEY"):
         return "brave"
-    return "duckduckgo"
+    if os.environ.get("VFC_ALLOW_DDG") == "1":
+        return "duckduckgo"
+    raise SystemExit(
+        "No search key is set. Set TAVILY_API_KEY or BRAVE_API_KEY, "
+        "or opt in to DuckDuckGo HTML search with --search duckduckgo or VFC_ALLOW_DDG=1."
+    )
 
 
-def search(query: str, limit: int = 5) -> list[dict[str, str]]:
-    backend = search_backend()
-    if backend == "tavily":
+def search_backend(choice: str | None = None) -> str:
+    return resolve_search(choice)
+
+
+def search(query: str, limit: int = 5, backend: str | None = None) -> list[dict[str, str]]:
+    chosen = resolve_search(backend)
+    if chosen == "tavily":
         return _tavily(query, limit)
-    if backend == "brave":
+    if chosen == "brave":
         return _brave(query, limit)
     return _duckduckgo(query, limit)
 
@@ -146,7 +170,22 @@ def _unwrap_ddg(href: str) -> str:
     return href
 
 
+_last_ddg = 0.0
+
+
+def _pause_between_ddg() -> None:
+    """Wait 1.5s between DuckDuckGo HTML requests."""
+    global _last_ddg
+    now = time.monotonic()
+    if _last_ddg:
+        gap = now - _last_ddg
+        if gap < 1.5:
+            time.sleep(1.5 - gap)
+    _last_ddg = time.monotonic()
+
+
 def _duckduckgo(query: str, limit: int) -> list[dict[str, str]]:
+    _pause_between_ddg()
     url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})
     html = _get(url)
     return parse_duckduckgo_html(html, limit)

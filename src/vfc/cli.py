@@ -40,6 +40,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="maximum number of factual claims to check (default: 8)",
     )
     parser.add_argument(
+        "--search",
+        choices=("tavily", "brave", "duckduckgo"),
+        default=None,
+        help="search backend (default: Tavily, else Brave; DuckDuckGo only with this flag or VFC_ALLOW_DDG=1)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="print estimated API and search calls without running them",
@@ -60,6 +66,7 @@ def main(argv: list[str] | None = None) -> None:
         provider=args.provider,
         max_claims=args.max_claims,
         dry_run=args.dry_run,
+        search_choice=args.search,
     )
 
 

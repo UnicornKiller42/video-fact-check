@@ -11,7 +11,7 @@ from vfc.claims import parse_claims
 from vfc.llm import complete, default_model, resolve_provider
 from vfc.quotes import filter_quotes
 from vfc.report import render_html, render_json, render_markdown
-from vfc.search import fetch_page, search
+from vfc.search import fetch_page, resolve_search, search
 from vfc.timestamps import youtube_video_id
 from vfc.transcribe import prepare_audio, transcribe
 
@@ -22,14 +22,15 @@ Skip opinions, predictions, jokes, and vague praise. kind must be "fact" or "opi
 transcript_span must be copied verbatim from the transcript, including word order.
 """
 
-VERDICT_SYSTEM = """You judge one factual claim using only the supplied passages.
+VERDICT_SYSTEM = """You describe what the supplied sources say about one claim. Do not judge the speaker.
 Return JSON only:
 {"verdict": "supported|contradicted|misleading|unverifiable", "confidence": 0.0, "reasoning": "...", "evidence": [{"url": "...", "quote": "verbatim passage", "title": "..."}]}
 Rules:
 - supported: the passages state the claim.
 - contradicted: the passages state the opposite.
-- misleading: the claim mixes true details with a false implication.
+- misleading: the passages show that the claim mixes true details with a false implication.
 - unverifiable: the passages do not settle it.
+- reasoning must describe what the sources say about the claim, not a judgment of the speaker.
 - Every quote must be copied verbatim from a passage. Use that passage's url.
 - Do not invent URLs or quotations. If nothing applies, evidence is [].
 confidence is between 0 and 1.
@@ -104,6 +105,7 @@ def run(
     provider: str | None,
     max_claims: int,
     dry_run: bool,
+    search_choice: str | None = None,
 ) -> dict[str, Any]:
     import os
 
@@ -129,7 +131,7 @@ def run(
         print("Dry run. Estimated calls if nothing else is cached:")
         for name, count in calls.items():
             print(f"  {name}: {count}")
-        print(f"  search backend: {_backend_name()}")
+        print(f"  search backend: {resolve_search(search_choice)}")
         print(f"  claim model: {model_name or '(needs OPENAI_API_KEY or ANTHROPIC_API_KEY)'}")
         return {"dry_run": True, "estimates": calls}
 
@@ -159,7 +161,7 @@ def run(
         search_key = query
         hits = cache.get("search", search_key)
         if hits is None:
-            hits = search(query, limit=5)
+            hits = search(query, limit=5, backend=search_choice)
             cache.set("search", search_key, hits)
         passages = []
         pages: dict[str, str] = {}
@@ -210,12 +212,6 @@ def run(
     }
     write_report(report, out_dir)
     return report
-
-
-def _backend_name() -> str:
-    from vfc.search import search_backend
-
-    return search_backend()
 
 
 def write_report(report: dict, out_dir: Path) -> None:

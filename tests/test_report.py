@@ -1,4 +1,4 @@
-from vfc.report import render_html, render_json, render_markdown
+from vfc.report import DISCLAIMER, render_html, render_json, render_markdown
 
 REPORT = {
     "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
@@ -52,3 +52,14 @@ def test_markdown_and_json_round_trip_fields():
     data = render_json(REPORT)
     assert data["claims"][0]["verdict"] == "supported"
     assert data["claims"][0]["start"] == 12.0
+    assert data["disclaimer"] == DISCLAIMER
+    assert DISCLAIMER in md
+    assert DISCLAIMER in render_html(REPORT)
+
+
+def test_disclaimer_when_no_claims():
+    empty = {"input": "clip.mp4", "claims": []}
+    assert DISCLAIMER in render_html(empty)
+    assert DISCLAIMER in render_markdown(empty)
+    assert render_json(empty)["disclaimer"] == DISCLAIMER
+    assert render_json(empty)["claims"] == []
