@@ -97,3 +97,32 @@ def test_markdown_multiline_quote_stays_in_blockquote():
 def test_markdown_input_with_backtick_uses_longer_fence():
     md = _md_with("https://example.test/a", "", source="my`clip.mp4")
     assert "Input: `` my`clip.mp4 ``" in md
+
+
+def test_non_http_source_urls_are_not_linked():
+    bad = {
+        "input": "clip.mp4",
+        "claims": [
+            {
+                "text": "x",
+                "start": 1.0,
+                "end": 2.0,
+                "verdict": "supported",
+                "evidence": [
+                    {"url": "javascript:alert(1)", "quote": "q", "title": "Evil"},
+                    {"url": "data:text/html,<script>alert(1)</script>", "quote": "q"},
+                    {"url": "https://example.test/ok", "quote": "q", "title": "Ok"},
+                ],
+            }
+        ],
+    }
+    page = render_html(bad)
+    assert 'href="javascript:' not in page
+    assert 'href="data:' not in page
+    assert "<script>" not in page
+    assert 'href="https://example.test/ok"' in page
+    md = render_markdown(bad)
+    assert "<javascript:" not in md
+    assert "<data:" not in md
+    assert "`javascript:alert(1)`" in md
+    assert "<https://example.test/ok>" in md

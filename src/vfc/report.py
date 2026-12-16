@@ -6,7 +6,7 @@ import html
 import json
 import re
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from vfc.timestamps import format_timestamp, youtube_deep_link
 
@@ -31,12 +31,20 @@ def render_json(report: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _is_web_url(url: str) -> bool:
+    """True only for http(s) URLs; javascript:, data: and the rest are shown as text."""
+    try:
+        return urlsplit(url).scheme.lower() in ("http", "https")
+    except ValueError:
+        return False
+
+
 def _stamp_link(report: dict[str, Any], start: float, label: str) -> tuple[str, str]:
     """Return (html, markdown) for a timestamp, with a YouTube deep link when possible."""
     url = youtube_deep_link(str(report.get("input") or ""), start)
     if url is None and report.get("video_id"):
         url = f"https://www.youtube.com/watch?v={report['video_id']}&t={max(0, int(start))}s"
-    if not url:
+    if not url or not _is_web_url(url):
         return html.escape(label), label
     return (
         f'<a href="{html.escape(url)}">{html.escape(label)}</a>',
@@ -93,7 +101,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append("Sources:")
             lines.append("")
             for item in evidence:
-                lines.append(f"- {_md_autolink(str(item.get('url') or ''))}")
+                url = str(item.get("url") or "")
+                lines.append(f"- {_md_autolink(url) if _is_web_url(url) else _md_code(url)}")
                 if item.get("quote"):
                     lines.extend(_md_blockquote(item["quote"]))
             lines.append("")
@@ -124,12 +133,11 @@ def render_html(report: dict[str, Any]) -> str:
             url = str(item.get("url") or "")
             quote = html.escape(str(item.get("quote") or ""))
             title = html.escape(str(item.get("title") or url))
-            quotes.append(
-                "<blockquote>"
-                f"<p>{quote}</p>"
-                f'<p><a href="{html.escape(url)}">{title}</a></p>'
-                "</blockquote>"
-            )
+            if _is_web_url(url):
+                link = f'<a href="{html.escape(url)}">{title}</a>'
+            else:
+                link = f"{title} ({html.escape(url)})" if item.get("title") else title
+            quotes.append(f"<blockquote><p>{quote}</p><p>{link}</p></blockquote>")
         quote_html = "".join(quotes) or "<p class='empty'>No verified source quote.</p>"
         rows.append(
             f"""

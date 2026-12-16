@@ -43,4 +43,4 @@ class DiskCache:
             raise
 
     def has(self, namespace: str, key: str) -> bool:
-        return self._path(namespace, key).exists()
+        return self.get(namespace, key) is not None

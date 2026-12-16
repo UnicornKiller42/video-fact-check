@@ -29,3 +29,11 @@ def test_set_is_atomic_and_leaves_no_temp_files(tmp_path, monkeypatch):
     assert replaced and replaced[0][1] == str(path)
     assert cache.get("page", "k") == "new"
     assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+
+
+def test_has_treats_corrupt_entry_as_miss(tmp_path):
+    cache = DiskCache(tmp_path)
+    cache.set("page", "k", "value")
+    assert cache.has("page", "k")
+    cache._path("page", "k").write_text("{not json", encoding="utf-8")
+    assert not cache.has("page", "k")
