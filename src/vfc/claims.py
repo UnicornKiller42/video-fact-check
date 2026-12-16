@@ -103,6 +103,11 @@ def _near_duplicate(left: Claim, right: Claim) -> bool:
     right_tokens = _tokens(right.text)
     if not left_tokens or not right_tokens:
         return False
+    # Different figures ("in 1969" vs "in 1972") are different claims.
+    left_numbers = {token for token in left_tokens if any(c.isdigit() for c in token)}
+    right_numbers = {token for token in right_tokens if any(c.isdigit() for c in token)}
+    if left_numbers and right_numbers and left_numbers != right_numbers:
+        return False
     overlap = len(left_tokens & right_tokens)
     union = len(left_tokens | right_tokens)
     jaccard = overlap / union

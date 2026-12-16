@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from vfc.claims import dedupe_claims, parse_claims
+from vfc.claims import Claim, dedupe_claims, parse_claims
 
 FIXTURE = Path(__file__).parent / "fixtures" / "transcript.json"
 
@@ -119,3 +119,10 @@ def test_parse_claims_times_span_ending_on_punctuated_word():
     claims = parse_claims(raw, _transcript())
     assert len(claims) == 1
     assert (claims[0].start, claims[0].end) == (3.4, 5.4)
+
+
+def test_claims_with_different_figures_are_not_merged():
+    first = Claim("NASA landed 12 astronauts in 1969", "s", 0.0, 1.0)
+    second = Claim("NASA landed 12 astronauts in 1972", "s", 5.0, 6.0)
+    kept = dedupe_claims([first, second])
+    assert [claim.text for claim in kept] == [first.text, second.text]
