@@ -1,6 +1,14 @@
 # video-fact-check
 
-Fact-check the spoken claims in any video from the command line.
+You watch a video, someone says a number or a "fact" with a lot of confidence, and you start to wonder if it's actually true. Checking it by hand means scrubbing back to the moment, writing the sentence down and searching for every claim one by one. I built vfc to do that part for me.
+
+You give it a YouTube link or a video file. It transcribes what is said, pulls out the claims that can be checked, searches the web for each one and writes a report. Every claim gets a verdict (supported, contradicted, misleading or unverifiable), the time it is said in the video, and for YouTube a link that jumps right to that second. The sources come with quotes copied word for word from the pages it found. If a quote is not really on the page, the code throws it out, so the model can't just make up a source.
+
+![A sample report with one misleading and one supported claim](docs/sample-report.png)
+
+*This sample is rendered from the synthetic fixture in `examples/`, and the verdicts were written by hand to show the format, no model was run for it. The full sample is in [examples/sample/report.html](examples/sample/report.html) and [report.md](examples/sample/report.md), and `python examples/make_sample.py` builds it again.*
+
+It's a research aid, not a judge. Please open the sources yourself before you share a result. There is also a Claude Code skill in [`skills/fact-check-video`](skills/fact-check-video/SKILL.md) that runs vfc and sums up the report for you.
 
 ## Quickstart
 
