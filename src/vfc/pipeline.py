@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -69,16 +71,14 @@ def estimate_calls(
 
 
 def _extract_json_object(raw: str) -> dict:
-    text = raw.strip()
-    if "```" in text:
-        start = text.find("{")
-        end = text.rfind("}")
-        text = text[start : end + 1] if start >= 0 else text
-    else:
-        start = text.find("{")
-        end = text.rfind("}")
-        if start >= 0 and end > start:
-            text = text[start : end + 1]
+    text = (raw or "").strip()
+    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
+    if fence:
+        text = fence.group(1).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start >= 0 and end > start:
+        text = text[start : end + 1]
     data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("expected JSON object")
@@ -88,18 +88,29 @@ def _extract_json_object(raw: str) -> dict:
 def judge_claim(provider: str, model: str, claim_text: str, passages: list[dict]) -> dict:
     user = json.dumps({"claim": claim_text, "passages": passages}, indent=2)
     raw = complete(provider, model, VERDICT_SYSTEM, user)
-    data = _extract_json_object(raw)
-    verdict = str(data.get("verdict") or "unverifiable").lower()
+    try:
+        data = _extract_json_object(raw)
+    except ValueError:
+        return {
+            "verdict": "unverifiable",
+            "confidence": 0.0,
+            "reasoning": "The model's verdict response could not be parsed.",
+            "evidence": [],
+        }
+    verdict = str(data.get("verdict") or "unverifiable").strip().lower()
     if verdict not in VERDICTS:
         verdict = "unverifiable"
     try:
         confidence = float(data.get("confidence") or 0)
     except (TypeError, ValueError):
         confidence = 0.0
+    if not math.isfinite(confidence):
+        confidence = 0.0
     confidence = max(0.0, min(1.0, confidence))
     evidence = data.get("evidence") or []
     if not isinstance(evidence, list):
         evidence = []
+    evidence = [item for item in evidence if isinstance(item, dict)]
     return {
         "verdict": verdict,
         "confidence": confidence,
