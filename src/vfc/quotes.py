@@ -2,16 +2,60 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
+
+# Typographic variants that the model and the page often disagree on.
+_CHAR_MAP = str.maketrans(
+    {
+        "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+        "\u2032": "'",
+        "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
+        "\u2033": '"',
+        "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-",
+        "\u2014": "-", "\u2015": "-", "\u2212": "-",
+        "\u00a0": " ", "\u202f": " ",
+        # Invisible characters: drop them.
+        "\u00ad": None, "\u200b": None, "\u200c": None, "\u200d": None,
+        "\u2060": None, "\ufeff": None,
+    }
+)
+
+# A word broken by a hyphen at a line end ("sus-\ntainable").
+_LINE_HYPHEN = re.compile(r"(?<=\w)-[ \t]*\r?\n\s*(?=\w)")
+
 
 def fold_whitespace(text: str) -> str:
     return " ".join(text.split())
 
 
+def normalise(text: str) -> str:
+    """Fold typography so curly/straight quotes, dashes and odd spaces match."""
+    return fold_whitespace(unicodedata.normalize("NFKC", text).translate(_CHAR_MAP))
+
+
+def _page_variants(page_text: str) -> list[str]:
+    text = unicodedata.normalize("NFKC", page_text).translate(_CHAR_MAP)
+    joined = fold_whitespace(_LINE_HYPHEN.sub("", text))
+    # Also keep the hyphen, for real compounds that happen to break at a
+    # line end ("well-\nknown").
+    kept = fold_whitespace(_LINE_HYPHEN.sub("-", text))
+    return [joined] if joined == kept else [joined, kept]
+
+
 def quote_in_page(quote: str, page_text: str) -> bool:
-    folded = fold_whitespace(quote)
+    folded = normalise(quote)
     if not folded:
         return False
-    page = fold_whitespace(page_text)
+    pages = _page_variants(page_text)
+    # The hyphen-kept page is only for quotes with a compound hyphen; without
+    # one it would let a quote start on the second half of a broken word.
+    if "-" not in folded:
+        pages = pages[:1]
+    return any(_whole_word_find(folded, page) for page in pages)
+
+
+def _whole_word_find(folded: str, page: str) -> bool:
     # Word-for-word: a hit must not start or end in the middle of a page word.
     start = page.find(folded)
     while start >= 0:
