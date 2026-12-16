@@ -1,0 +1,67 @@
+"""Command-line entry point for vfc."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from vfc import __version__
+from vfc.pipeline import run
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="vfc",
+        description="Fact-check claims spoken in a video or audio file.",
+    )
+    parser.add_argument("input", help="YouTube or other URL, or a local video/audio file")
+    parser.add_argument(
+        "-o",
+        "--output",
+        default="vfc-out",
+        help="directory for report.html, report.md, and report.json (default: vfc-out)",
+    )
+    parser.add_argument(
+        "--cache",
+        default=".vfc-cache",
+        help="cache directory for transcripts, searches, and pages",
+    )
+    parser.add_argument("--model", default=None, help="chat model name for the chosen provider")
+    parser.add_argument(
+        "--provider",
+        choices=("openai", "anthropic"),
+        default=None,
+        help="LLM provider (default: openai if OPENAI_API_KEY is set, else anthropic)",
+    )
+    parser.add_argument(
+        "--max-claims",
+        type=int,
+        default=8,
+        help="maximum number of factual claims to check (default: 8)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print estimated API and search calls without running them",
+    )
+    parser.add_argument("--version", action="version", version=f"vfc {__version__}")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+    if args.max_claims < 1:
+        raise SystemExit("--max-claims must be at least 1")
+    run(
+        args.input,
+        out_dir=Path(args.output),
+        cache_dir=Path(args.cache),
+        model=args.model,
+        provider=args.provider,
+        max_claims=args.max_claims,
+        dry_run=args.dry_run,
+    )
+
+
+if __name__ == "__main__":
+    main()

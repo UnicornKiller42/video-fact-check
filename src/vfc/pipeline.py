@@ -1,0 +1,227 @@
+"""End-to-end fact-check pipeline."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from vfc.cache import DiskCache
+from vfc.claims import parse_claims
+from vfc.llm import complete, default_model, resolve_provider
+from vfc.quotes import filter_quotes
+from vfc.report import render_html, render_json, render_markdown
+from vfc.search import fetch_page, search
+from vfc.timestamps import youtube_video_id
+from vfc.transcribe import prepare_audio, transcribe
+
+CLAIM_SYSTEM = """You extract atomic, checkable factual claims from a transcript.
+Return JSON only: {"claims": [{"text": "...", "transcript_span": "exact words from the transcript", "start": 0.0, "end": 1.0, "kind": "fact"}]}.
+Include numbers, dates, events, quotes, and scientific statements.
+Skip opinions, predictions, jokes, and vague praise. kind must be "fact" or "opinion".
+transcript_span must be copied verbatim from the transcript, including word order.
+"""
+
+VERDICT_SYSTEM = """You judge one factual claim using only the supplied passages.
+Return JSON only:
+{"verdict": "supported|contradicted|misleading|unverifiable", "confidence": 0.0, "reasoning": "...", "evidence": [{"url": "...", "quote": "verbatim passage", "title": "..."}]}
+Rules:
+- supported: the passages state the claim.
+- contradicted: the passages state the opposite.
+- misleading: the claim mixes true details with a false implication.
+- unverifiable: the passages do not settle it.
+- Every quote must be copied verbatim from a passage. Use that passage's url.
+- Do not invent URLs or quotations. If nothing applies, evidence is [].
+confidence is between 0 and 1.
+"""
+
+VERDICTS = {"supported", "contradicted", "misleading", "unverifiable"}
+
+
+def estimate_calls(
+    *,
+    transcript_cached: bool,
+    max_claims: int,
+    use_api_transcription: bool,
+) -> dict[str, int]:
+    claims = max(0, max_claims)
+    return {
+        "transcription_api": 0 if transcript_cached or not use_api_transcription else 1,
+        "transcription_local": 0 if transcript_cached or use_api_transcription else 1,
+        "claim_extraction_llm": 1,
+        "searches": claims,
+        "page_fetches_max": claims * 3,
+        "verdict_llm": claims,
+    }
+
+
+def _extract_json_object(raw: str) -> dict:
+    text = raw.strip()
+    if "```" in text:
+        start = text.find("{")
+        end = text.rfind("}")
+        text = text[start : end + 1] if start >= 0 else text
+    else:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start >= 0 and end > start:
+            text = text[start : end + 1]
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("expected JSON object")
+    return data
+
+
+def judge_claim(provider: str, model: str, claim_text: str, passages: list[dict]) -> dict:
+    user = json.dumps({"claim": claim_text, "passages": passages}, indent=2)
+    raw = complete(provider, model, VERDICT_SYSTEM, user)
+    data = _extract_json_object(raw)
+    verdict = str(data.get("verdict") or "unverifiable").lower()
+    if verdict not in VERDICTS:
+        verdict = "unverifiable"
+    try:
+        confidence = float(data.get("confidence") or 0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    confidence = max(0.0, min(1.0, confidence))
+    evidence = data.get("evidence") or []
+    if not isinstance(evidence, list):
+        evidence = []
+    return {
+        "verdict": verdict,
+        "confidence": confidence,
+        "reasoning": str(data.get("reasoning") or ""),
+        "evidence": evidence,
+    }
+
+
+def run(
+    source: str,
+    *,
+    out_dir: Path,
+    cache_dir: Path,
+    model: str | None,
+    provider: str | None,
+    max_claims: int,
+    dry_run: bool,
+) -> dict[str, Any]:
+    import os
+
+    cache = DiskCache(cache_dir)
+    provider_name = None
+    model_name = model
+    if not dry_run:
+        provider_name = resolve_provider(provider)
+        model_name = model or default_model(provider_name)
+    elif provider:
+        provider_name = resolve_provider(provider)
+        model_name = model or default_model(provider_name)
+
+    transcript_key = source
+    cached_transcript = cache.has("transcript", transcript_key)
+    use_api = bool(os.environ.get("OPENAI_API_KEY"))
+    if dry_run:
+        calls = estimate_calls(
+            transcript_cached=cached_transcript,
+            max_claims=max_claims,
+            use_api_transcription=use_api,
+        )
+        print("Dry run. Estimated calls if nothing else is cached:")
+        for name, count in calls.items():
+            print(f"  {name}: {count}")
+        print(f"  search backend: {_backend_name()}")
+        print(f"  claim model: {model_name or '(needs OPENAI_API_KEY or ANTHROPIC_API_KEY)'}")
+        return {"dry_run": True, "estimates": calls}
+
+    transcript = cache.get("transcript", transcript_key)
+    if transcript is None:
+        work = cache_dir / "work"
+        audio = prepare_audio(source, work)
+        transcript = transcribe(audio)
+        cache.set("transcript", transcript_key, transcript)
+
+    raw_claims = complete(
+        provider_name,
+        model_name,
+        CLAIM_SYSTEM,
+        json.dumps(
+            {
+                "transcript": transcript.get("text"),
+                "words": transcript.get("words"),
+                "max_claims": max_claims,
+            }
+        ),
+    )
+    claims = parse_claims(raw_claims, transcript, max_claims=max_claims)
+    judged: list[dict] = []
+    for claim in claims:
+        query = claim.text
+        search_key = query
+        hits = cache.get("search", search_key)
+        if hits is None:
+            hits = search(query, limit=5)
+            cache.set("search", search_key, hits)
+        passages = []
+        pages: dict[str, str] = {}
+        for hit in (hits or [])[:3]:
+            url = hit.get("url") or ""
+            if not url:
+                continue
+            page = cache.get("page", url)
+            if page is None:
+                try:
+                    page = fetch_page(url)
+                except Exception:
+                    page = ""
+                cache.set("page", url, page)
+            pages[url] = page or ""
+            passages.append(
+                {
+                    "url": url,
+                    "title": hit.get("title") or "",
+                    "text": (page or "")[:6000],
+                }
+            )
+        verdict = judge_claim(provider_name, model_name, claim.text, passages)
+        verified = filter_quotes(verdict["evidence"], pages)
+        reasoning = verdict["reasoning"]
+        label = verdict["verdict"]
+        if label != "unverifiable" and not verified:
+            label = "unverifiable"
+            reasoning = (
+                reasoning + " Verdict downgraded: no quote survived verbatim checks."
+            ).strip()
+        judged.append(
+            {
+                **claim.to_dict(),
+                "verdict": label,
+                "confidence": verdict["confidence"],
+                "reasoning": reasoning,
+                "evidence": verified,
+            }
+        )
+
+    report = {
+        "input": source,
+        "video_id": youtube_video_id(source),
+        "model": model_name,
+        "provider": provider_name,
+        "claims": judged,
+    }
+    write_report(report, out_dir)
+    return report
+
+
+def _backend_name() -> str:
+    from vfc.search import search_backend
+
+    return search_backend()
+
+
+def write_report(report: dict, out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "report.html").write_text(render_html(report), encoding="utf-8")
+    (out_dir / "report.md").write_text(render_markdown(report), encoding="utf-8")
+    (out_dir / "report.json").write_text(
+        json.dumps(render_json(report), indent=2), encoding="utf-8"
+    )

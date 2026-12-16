@@ -1,0 +1,77 @@
+import json
+from pathlib import Path
+
+from vfc.claims import parse_claims
+
+FIXTURE = Path(__file__).parent / "fixtures" / "transcript.json"
+
+
+def _transcript():
+    return json.loads(FIXTURE.read_text())
+
+
+def test_parse_claims_keeps_span_and_timestamps():
+    raw = json.dumps(
+        {
+            "claims": [
+                {
+                    "text": "Twelve astronauts landed on the Moon.",
+                    "transcript_span": "landed twelve astronauts on the Moon",
+                    "start": 1.0,
+                    "end": 3.0,
+                }
+            ]
+        }
+    )
+    claims = parse_claims(raw, _transcript())
+    assert len(claims) == 1
+    claim = claims[0]
+    assert claim.transcript_span == "landed twelve astronauts on the Moon"
+    assert claim.start == 1.0
+    assert claim.end == 3.0
+    assert "opinion" not in claim.text.lower()
+
+
+def test_parse_claims_drops_span_missing_from_transcript():
+    raw = json.dumps(
+        {
+            "claims": [
+                {
+                    "text": "Invented fact.",
+                    "transcript_span": "this phrase never occurs",
+                    "start": 0,
+                    "end": 1,
+                }
+            ]
+        }
+    )
+    assert parse_claims(raw, _transcript()) == []
+
+
+def test_parse_claims_strips_markdown_fence_and_respects_max():
+    raw = """```json
+{"claims": [
+  {"text": "A", "transcript_span": "In 1969", "start": 0.0, "end": 0.6},
+  {"text": "B", "transcript_span": "25 billion dollars.", "start": 4.2, "end": 5.4}
+]}
+```"""
+    claims = parse_claims(raw, _transcript(), max_claims=1)
+    assert len(claims) == 1
+    assert claims[0].transcript_span == "In 1969"
+
+
+def test_parse_claims_rejects_opinions():
+    raw = json.dumps(
+        {
+            "claims": [
+                {
+                    "text": "I think the landing was beautiful.",
+                    "transcript_span": "In 1969",
+                    "start": 0,
+                    "end": 0.6,
+                    "kind": "opinion",
+                }
+            ]
+        }
+    )
+    assert parse_claims(raw, _transcript()) == []
