@@ -94,6 +94,16 @@ def _anthropic(model: str, system: str, user: str) -> str:
             "Content-Type": "application/json",
         },
     )
-    parts = body.get("content") or []
-    texts = [part.get("text", "") for part in parts if part.get("type") == "text"]
+    # A text part may carry null text, and an error body has no content list.
+    # Return "" (or the readable parts) so the parsers report it, as _openai does.
+    parts = body.get("content") if isinstance(body, dict) else None
+    if not isinstance(parts, list):
+        return ""
+    texts = [
+        part["text"]
+        for part in parts
+        if isinstance(part, dict)
+        and part.get("type") == "text"
+        and isinstance(part.get("text"), str)
+    ]
     return "\n".join(texts)

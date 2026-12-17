@@ -73,3 +73,30 @@ def test_openai_refusal_on_claims_is_a_claims_parse_error(monkeypatch):
     raw = llm.complete("openai", "m", "sys", "user")
     with pytest.raises(ClaimsParseError):
         parse_claims(raw, json.loads(FIXTURE.read_text()))
+
+
+def _fake_anthropic(monkeypatch, body):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(llm, "_post", lambda url, payload, headers: body)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"content": [{"type": "text", "text": None}]},
+        {"content": None},
+        {"type": "error", "error": {"type": "overloaded_error", "message": "x"}},
+        {"content": ["not a part"]},
+    ],
+)
+def test_anthropic_null_or_missing_text_returns_empty_text(monkeypatch, body):
+    _fake_anthropic(monkeypatch, body)
+    assert llm.complete("anthropic", "m", "sys", "user") == ""
+
+
+def test_anthropic_skips_null_text_parts_but_keeps_real_ones(monkeypatch):
+    _fake_anthropic(
+        monkeypatch,
+        {"content": [{"type": "text", "text": None}, {"type": "text", "text": "ok"}]},
+    )
+    assert llm.complete("anthropic", "m", "sys", "user") == "ok"
