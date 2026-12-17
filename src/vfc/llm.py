@@ -63,7 +63,16 @@ def _openai(model: str, system: str, user: str) -> str:
             "Content-Type": "application/json",
         },
     )
-    return body["choices"][0]["message"]["content"]
+    # A refusal has null content; a malformed body may lack choices. Either way
+    # return "" so the claim and verdict parsers report it instead of crashing.
+    choices = body.get("choices") if isinstance(body, dict) else None
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return ""
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    return content if isinstance(content, str) else ""
 
 
 def _anthropic(model: str, system: str, user: str) -> str:

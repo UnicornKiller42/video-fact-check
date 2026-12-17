@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -27,8 +28,12 @@ class Claim:
         }
 
 
+class ClaimsParseError(ValueError):
+    """The model's claim list was not readable JSON."""
+
+
 def _extract_json(raw: str) -> dict:
-    text = raw.strip()
+    text = (raw or "").strip()
     fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
     if fence:
         text = fence.group(1)
@@ -37,10 +42,42 @@ def _extract_json(raw: str) -> dict:
         end = text.rfind("}")
         if start >= 0 and end > start:
             text = text[start : end + 1]
-    data = json.loads(text)
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ClaimsParseError("claim response is not valid JSON") from exc
     if not isinstance(data, dict):
-        raise ValueError("claim response must be a JSON object")
+        raise ClaimsParseError("claim response must be a JSON object")
     return data
+
+
+def parse_time(value: Any) -> float | None:
+    """Seconds from a number, "12.5", "0:05", or "1:02:03.5"; None if unreadable."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        seconds = float(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        parts = text.split(":")
+        if len(parts) > 3:
+            return None
+        try:
+            numbers = [float(part) for part in parts]
+        except ValueError:
+            return None
+        if len(numbers) > 1 and any(number < 0 for number in numbers):
+            return None
+        seconds = 0.0
+        for number in numbers:
+            seconds = seconds * 60 + number
+    else:
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return seconds
 
 
 def transcript_text(transcript: dict) -> str:
@@ -54,6 +91,8 @@ def parse_claims(
 ) -> list[Claim]:
     data = _extract_json(raw)
     items = data.get("claims") or []
+    if not isinstance(items, list):
+        raise ClaimsParseError("claims must be a JSON list")
     full = fold_whitespace(transcript_text(transcript))
     words = list(transcript.get("words") or [])
     claims: list[Claim] = []
@@ -69,13 +108,9 @@ def parse_claims(
             continue
         if fold_whitespace(span) not in full:
             continue
-        start = item.get("start")
-        end = item.get("end")
-        try:
-            hint = float(start) if start is not None else None
-        except (TypeError, ValueError):
-            hint = None
-        bounds = span_bounds(words, span, near=hint)
+        start = parse_time(item.get("start"))
+        end = parse_time(item.get("end"))
+        bounds = span_bounds(words, span, near=start)
         if bounds is not None:
             start, end = bounds
         if start is None or end is None:
@@ -84,8 +119,8 @@ def parse_claims(
             Claim(
                 text=text,
                 transcript_span=span,
-                start=float(start),
-                end=float(end),
+                start=start,
+                end=end,
             )
         )
     return dedupe_claims(claims)[: max_claims if max_claims is not None else None]

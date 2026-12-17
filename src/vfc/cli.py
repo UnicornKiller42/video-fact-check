@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from vfc import __version__
+from vfc.claims import ClaimsParseError
 from vfc.pipeline import run
 
 
@@ -58,16 +59,21 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     if args.max_claims < 1:
         raise SystemExit("--max-claims must be at least 1")
-    run(
-        args.input,
-        out_dir=Path(args.output),
-        cache_dir=Path(args.cache),
-        model=args.model,
-        provider=args.provider,
-        max_claims=args.max_claims,
-        dry_run=args.dry_run,
-        search_choice=args.search,
-    )
+    try:
+        run(
+            args.input,
+            out_dir=Path(args.output),
+            cache_dir=Path(args.cache),
+            model=args.model,
+            provider=args.provider,
+            max_claims=args.max_claims,
+            dry_run=args.dry_run,
+            search_choice=args.search,
+        )
+    except ClaimsParseError:
+        raise SystemExit(
+            "The model's list of claims could not be read, so no claims were checked."
+        ) from None
 
 
 if __name__ == "__main__":

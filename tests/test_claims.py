@@ -126,3 +126,69 @@ def test_claims_with_different_figures_are_not_merged():
     second = Claim("NASA landed 12 astronauts in 1972", "s", 5.0, 6.0)
     kept = dedupe_claims([first, second])
     assert [claim.text for claim in kept] == [first.text, second.text]
+
+
+def _text_only_transcript():
+    # Text but no word timings, so the model's own times are used.
+    return {"text": _transcript()["text"], "words": []}
+
+
+def test_clock_style_times_are_parsed_when_no_word_span_matches():
+    raw = json.dumps(
+        {
+            "claims": [
+                {
+                    "text": "Twelve astronauts landed on the Moon.",
+                    "transcript_span": "landed twelve astronauts on the Moon",
+                    "start": "0:05",
+                    "end": "1:02:03.5",
+                }
+            ]
+        }
+    )
+    claims = parse_claims(raw, _text_only_transcript())
+    assert len(claims) == 1
+    assert claims[0].start == 5.0
+    assert claims[0].end == 3723.5
+
+
+def test_unreadable_times_drop_the_claim_instead_of_crashing():
+    items = [
+        {"start": "soon", "end": 3.0},
+        {"start": 1.0, "end": "later"},
+        {"start": 1.0, "end": [3]},
+        {"start": "1:2:3:4", "end": 3.0},
+        {"start": "nan", "end": 3.0},
+        {"start": True, "end": 3.0},
+    ]
+    for times in items:
+        raw = json.dumps(
+            {
+                "claims": [
+                    {
+                        "text": "Twelve astronauts landed on the Moon.",
+                        "transcript_span": "landed twelve astronauts on the Moon",
+                        **times,
+                    }
+                ]
+            }
+        )
+        assert parse_claims(raw, _text_only_transcript()) == [], times
+
+
+def test_clock_style_hint_still_uses_word_timings():
+    raw = json.dumps(
+        {
+            "claims": [
+                {
+                    "text": "Twelve astronauts landed on the Moon.",
+                    "transcript_span": "landed twelve astronauts on the Moon",
+                    "start": "0:01",
+                    "end": "garbage",
+                }
+            ]
+        }
+    )
+    claims = parse_claims(raw, _transcript())
+    assert len(claims) == 1
+    assert (claims[0].start, claims[0].end) == (1.0, 3.0)
