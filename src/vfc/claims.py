@@ -56,7 +56,10 @@ def parse_time(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        seconds = float(value)
+        try:
+            seconds = float(value)
+        except OverflowError:  # an int too large for a float
+            return None
     elif isinstance(value, str):
         text = value.strip()
         if not text:

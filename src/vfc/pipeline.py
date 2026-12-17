@@ -14,7 +14,7 @@ from vfc.claims import parse_claims
 from vfc.llm import complete, default_model, resolve_provider
 from vfc.quotes import filter_quotes
 from vfc.report import render_html, render_json, render_markdown
-from vfc.search import fetch_page, resolve_search, search
+from vfc.search import fetch_page, is_fetchable_url, resolve_search, search
 from vfc.timestamps import youtube_video_id
 from vfc.transcribe import CHUNK_SECONDS, media_duration, normalize_url, prepare_audio, transcribe
 
@@ -114,7 +114,7 @@ def parse_confidence(value: Any) -> float:
             value = value[:-1].strip()
     try:
         confidence = float(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     if not math.isfinite(confidence):
         return 0.0
@@ -233,7 +233,7 @@ def run(
         pages: dict[str, str] = {}
         for hit in (hits or [])[:3]:
             url = hit.get("url") or ""
-            if not url:
+            if not is_fetchable_url(url):
                 continue
             page = cache.get("page", url)
             if page is None:

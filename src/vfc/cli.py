@@ -7,6 +7,7 @@ from pathlib import Path
 
 from vfc import __version__
 from vfc.claims import ClaimsParseError
+from vfc.errors import ServiceError
 from vfc.pipeline import run
 
 
@@ -74,6 +75,8 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(
             "The model's list of claims could not be read, so no claims were checked."
         ) from None
+    except ServiceError as exc:
+        raise SystemExit(str(exc)) from None
 
 
 if __name__ == "__main__":

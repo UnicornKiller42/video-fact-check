@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from html import unescape as html_unescape
 from html.parser import HTMLParser
+
+from vfc.errors import NETWORK_ERRORS, service_error
+
+_SEARCH_NAMES = {
+    "tavily": "Tavily search",
+    "brave": "Brave search",
+    "duckduckgo": "DuckDuckGo search",
+}
 
 
 class _TextExtractor(HTMLParser):
@@ -70,11 +80,47 @@ def search_backend(choice: str | None = None) -> str:
 
 def search(query: str, limit: int = 5, backend: str | None = None) -> list[dict[str, str]]:
     chosen = resolve_search(backend)
-    if chosen == "tavily":
-        return _tavily(query, limit)
-    if chosen == "brave":
-        return _brave(query, limit)
-    return _duckduckgo(query, limit)
+    call = {"tavily": _tavily, "brave": _brave}.get(chosen, _duckduckgo)
+    try:
+        return call(query, limit)
+    except NETWORK_ERRORS as exc:
+        raise service_error(_SEARCH_NAMES[chosen], exc) from exc
+
+
+def is_fetchable_url(url: str) -> bool:
+    """True for http(s) URLs whose host is not localhost or a private,
+    loopback, link-local or otherwise non-public IP address.
+
+    Host names are not resolved, so a public name that points at a private
+    address is not caught here.
+    """
+    try:
+        parsed = urllib.parse.urlsplit((url or "").strip())
+        host = parsed.hostname
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https"} or not host:
+        return False
+    host = host.lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return True  # a host name
+    return address.is_global and not address.is_multicast
+
+
+class _PublicOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to a URL that fetch_page would fetch itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not is_fetchable_url(newurl):
+            raise urllib.error.URLError(f"redirect to a non-public address: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_page_opener = urllib.request.build_opener(_PublicOnlyRedirect)
 
 
 def normalize_url(url: str) -> str:
@@ -106,13 +152,14 @@ def dedupe_results(results: list[dict[str, str]], limit: int) -> list[dict[str, 
     return unique
 
 
-def _get(url: str, headers: dict[str, str] | None = None) -> str:
+def _get(url: str, headers: dict[str, str] | None = None, opener=None) -> str:
     req = urllib.request.Request(
         url,
         headers=headers
         or {"User-Agent": "video-fact-check/1.0 (research; +https://github.com)"},
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    open_url = opener.open if opener is not None else urllib.request.urlopen
+    with open_url(req, timeout=30) as resp:
         raw = resp.read()
         charset = resp.headers.get_content_charset() or "utf-8"
         return raw.decode(charset, errors="replace")
@@ -237,5 +284,7 @@ def _duckduckgo(query: str, limit: int) -> list[dict[str, str]]:
 
 
 def fetch_page(url: str) -> str:
-    html = _get(url)
+    if not is_fetchable_url(url):
+        raise ValueError(f"not a public http(s) URL: {url}")
+    html = _get(url, opener=_page_opener)
     return html_to_text(html)

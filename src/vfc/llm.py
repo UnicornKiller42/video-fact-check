@@ -7,6 +7,12 @@ import os
 import urllib.request
 from typing import Any
 
+from vfc.errors import NETWORK_ERRORS, ServiceError, service_error
+
+__all__ = ["ServiceError", "complete", "default_model", "resolve_provider"]
+
+_SERVICE_NAMES = {"openai": "OpenAI API", "anthropic": "Anthropic API"}
+
 
 def resolve_provider(explicit: str | None) -> str:
     if explicit:
@@ -31,10 +37,15 @@ def default_model(provider: str) -> str:
 
 def complete(provider: str, model: str, system: str, user: str) -> str:
     if provider == "openai":
-        return _openai(model, system, user)
-    if provider == "anthropic":
-        return _anthropic(model, system, user)
-    raise SystemExit(f"unknown provider {provider}")
+        call = _openai
+    elif provider == "anthropic":
+        call = _anthropic
+    else:
+        raise SystemExit(f"unknown provider {provider}")
+    try:
+        return call(model, system, user)
+    except NETWORK_ERRORS as exc:
+        raise service_error(_SERVICE_NAMES[provider], exc) from exc
 
 
 def _post(url: str, payload: dict, headers: dict[str, str]) -> dict[str, Any]:
