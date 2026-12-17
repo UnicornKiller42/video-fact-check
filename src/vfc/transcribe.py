@@ -4,12 +4,36 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import uuid
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+
+_SCHEME = re.compile(r"^(https?)://", re.IGNORECASE)
+_BARE_YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "youtu.be"}
+
+
+def normalize_url(source: str) -> str | None:
+    """Return source as an http(s) URL, or None when it is a local path.
+
+    The scheme is matched in any case and lowercased. A YouTube link typed
+    without a scheme gets https:// unless a local path by that name exists.
+    """
+    match = _SCHEME.match(source)
+    if match:
+        return match.group(1).lower() + "://" + source[match.end() :]
+    host = source.split("/", 1)[0].lower()
+    if host in _BARE_YOUTUBE_HOSTS and "/" in source and not Path(source).exists():
+        return "https://" + source
+    return None
+
+
+def is_url(source: str) -> bool:
+    return normalize_url(source) is not None
 
 
 def run_tool(cmd: list[str]) -> None:
@@ -192,8 +216,9 @@ def _faster_whisper(audio: Path) -> dict[str, Any]:
 
 def prepare_audio(source: str, work: Path) -> Path:
     work.mkdir(parents=True, exist_ok=True)
-    if source.startswith("http://") or source.startswith("https://"):
-        return download_audio(source, work)
+    url = normalize_url(source)
+    if url:
+        return download_audio(url, work)
     path = Path(source)
     if not path.exists():
         raise SystemExit(f"file not found: {source}")

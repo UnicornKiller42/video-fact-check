@@ -16,7 +16,7 @@ from vfc.quotes import filter_quotes
 from vfc.report import render_html, render_json, render_markdown
 from vfc.search import fetch_page, resolve_search, search
 from vfc.timestamps import youtube_video_id
-from vfc.transcribe import prepare_audio, transcribe
+from vfc.transcribe import normalize_url, prepare_audio, transcribe
 
 CLAIM_SYSTEM = """You extract atomic, checkable factual claims from a transcript.
 Return JSON only: {"claims": [{"text": "...", "transcript_span": "exact words from the transcript", "start": 0.0, "end": 1.0, "kind": "fact"}]}.
@@ -44,8 +44,9 @@ VERDICTS = {"supported", "contradicted", "misleading", "unverifiable"}
 
 def transcript_cache_key(source: str) -> str:
     """URLs key on themselves; local files on resolved path, size and mtime."""
-    if source.startswith("http://") or source.startswith("https://"):
-        return source
+    url = normalize_url(source)
+    if url:
+        return url
     path = Path(source)
     try:
         stat = path.stat()
@@ -148,6 +149,8 @@ def run(
     search_choice: str | None = None,
 ) -> dict[str, Any]:
     import os
+
+    source = normalize_url(source) or source
 
     cache = DiskCache(cache_dir)
     provider_name = None
