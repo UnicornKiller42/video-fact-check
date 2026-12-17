@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -176,9 +177,11 @@ def run(
 
     transcript = cache.get("transcript", transcript_key)
     if transcript is None:
-        work = cache_dir / "work"
-        audio = prepare_audio(source, work)
-        transcript = transcribe(audio)
+        # A fresh folder per run, so audio left over from another video
+        # can never be picked up and cached under this one's key.
+        with tempfile.TemporaryDirectory(prefix="vfc-") as work:
+            audio = prepare_audio(source, Path(work))
+            transcript = transcribe(audio)
         cache.set("transcript", transcript_key, transcript)
 
     raw_claims = complete(

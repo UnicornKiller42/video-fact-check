@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import tempfile
 import uuid
 import urllib.request
 from pathlib import Path
@@ -37,6 +36,12 @@ def download_audio(url: str, dest_dir: Path) -> Path:
         "-x",
         "--audio-format",
         "wav",
+        "--force-overwrites",
+        # A watch?v=...&list=... link would otherwise fetch the whole list
+        # into the same audio file; a bare playlist link gets its first video.
+        "--no-playlist",
+        "--playlist-items",
+        "1",
         "-o",
         template,
         url,
@@ -139,8 +144,3 @@ def prepare_audio(source: str, work: Path) -> Path:
     extract_audio(path, dest)
     return dest
 
-
-def transcribe_to_temp(source: str) -> dict[str, Any]:
-    with tempfile.TemporaryDirectory(prefix="vfc-") as tmp:
-        audio = prepare_audio(source, Path(tmp))
-        return transcribe(audio)
