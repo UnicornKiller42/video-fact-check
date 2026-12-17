@@ -66,6 +66,11 @@ def _md_autolink(url: str) -> str:
     return "<" + quote(url, safe="/:?#[]@!$&'()*+,;=%~") + ">"
 
 
+def _md_line(value: Any) -> str:
+    """One line of text: a line break inside a heading or list item would end it."""
+    return " ".join(str(value).split())
+
+
 def _md_blockquote(text: str, indent: str = "  ") -> list[str]:
     return [f"{indent}> {line}".rstrip() for line in str(text).splitlines() or [""]]
 
@@ -88,13 +93,13 @@ def render_markdown(report: dict[str, Any]) -> str:
         verdict = claim.get("verdict") or "unverifiable"
         confidence = claim.get("confidence")
         conf = f"{float(confidence):.2f}" if isinstance(confidence, (int, float)) else "n/a"
-        lines.append(f"## {index}. {claim.get('text', '')}")
+        lines.append(f"## {index}. {_md_line(claim.get('text', ''))}")
         lines.append("")
         lines.append(f"- Time: {md_stamp}")
-        lines.append(f"- Transcript: “{claim.get('transcript_span', '')}”")
+        lines.append(f"- Transcript: “{_md_line(claim.get('transcript_span', ''))}”")
         lines.append(f"- Verdict: **{verdict}** (confidence {conf})")
         if claim.get("reasoning"):
-            lines.append(f"- Why: {claim['reasoning']}")
+            lines.append(f"- Why: {_md_line(claim['reasoning'])}")
         lines.append("")
         evidence = claim.get("evidence") or []
         if evidence:

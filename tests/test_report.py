@@ -126,3 +126,26 @@ def test_non_http_source_urls_are_not_linked():
     assert "<data:" not in md
     assert "`javascript:alert(1)`" in md
     assert "<https://example.test/ok>" in md
+
+
+def test_markdown_multiline_text_stays_inside_its_list_item():
+    report = {
+        "input": "talk.mp3",
+        "claims": [
+            {
+                "text": "Twelve astronauts\nwalked on the Moon.",
+                "transcript_span": "landed twelve\nastronauts",
+                "start": 1.0,
+                "end": 2.0,
+                "verdict": "supported",
+                "confidence": 0.8,
+                "reasoning": "The NASA page lists the crews.\n\n# All twelve are named there.",
+                "evidence": [],
+            }
+        ],
+    }
+    md = render_markdown(report)
+    assert "## 1. Twelve astronauts walked on the Moon." in md
+    assert "- Transcript: “landed twelve astronauts”" in md
+    assert "- Why: The NASA page lists the crews. # All twelve are named there." in md
+    assert "\n# All twelve" not in md
