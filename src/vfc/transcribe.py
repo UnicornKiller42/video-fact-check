@@ -11,6 +11,24 @@ from pathlib import Path
 from typing import Any
 
 
+def run_tool(cmd: list[str]) -> None:
+    """Run ffmpeg or yt-dlp and turn failures into one readable message."""
+    tool = cmd[0]
+    try:
+        subprocess.run(cmd, check=True, capture_output=True)
+    except FileNotFoundError:
+        raise SystemExit(
+            f"{tool} is not installed or not on PATH. Install it and run vfc again."
+        ) from None
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr or b""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        lines = [line for line in stderr.splitlines() if line.strip()][-5:]
+        detail = "\n".join(lines) if lines else f"exit status {exc.returncode}"
+        raise SystemExit(f"{tool} failed:\n{detail}") from None
+
+
 def extract_audio(source: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -25,7 +43,7 @@ def extract_audio(source: Path, dest: Path) -> None:
         "16000",
         str(dest),
     ]
-    subprocess.run(cmd, check=True, capture_output=True)
+    run_tool(cmd)
 
 
 def download_audio(url: str, dest_dir: Path) -> Path:
@@ -46,7 +64,7 @@ def download_audio(url: str, dest_dir: Path) -> Path:
         template,
         url,
     ]
-    subprocess.run(cmd, check=True, capture_output=True)
+    run_tool(cmd)
     wavs = sorted(dest_dir.glob("audio.*"))
     if not wavs:
         raise SystemExit("yt-dlp did not produce an audio file")
