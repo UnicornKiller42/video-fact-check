@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import uuid
 import urllib.request
 from pathlib import Path
@@ -82,10 +83,59 @@ def transcribe(audio: Path) -> dict[str, Any]:
     return _faster_whisper(audio)
 
 
+# The Whisper API takes at most 25 MB per upload. Ten minutes of 16 kHz
+# mono 16-bit WAV is about 19 MB, so each chunk stays under the limit.
+CHUNK_SECONDS = 600
+
+
 def _openai_whisper(audio: Path) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix="vfc-chunks-") as tmp:
+        pattern = Path(tmp) / "chunk%03d.wav"
+        # Always re-encode, even WAV input, so chunk sizes are predictable.
+        run_tool(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(audio),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "segment",
+                "-segment_time",
+                str(CHUNK_SECONDS),
+                str(pattern),
+            ]
+        )
+        chunks = sorted(Path(tmp).glob("chunk*.wav"))
+        if not chunks:
+            raise SystemExit("ffmpeg did not produce any audio to transcribe.")
+        texts = []
+        words = []
+        for index, chunk in enumerate(chunks):
+            offset = index * CHUNK_SECONDS
+            payload = _whisper_request(chunk)
+            text = (payload.get("text") or "").strip()
+            if text:
+                texts.append(text)
+            for word in payload.get("words") or []:
+                words.append(
+                    {
+                        "word": (word.get("word") or "").strip(),
+                        "start": float(word.get("start") or 0) + offset,
+                        "end": float(word.get("end") or 0) + offset,
+                    }
+                )
+    return {"text": " ".join(texts), "words": words}
+
+
+def _whisper_request(chunk: Path) -> dict[str, Any]:
     boundary = uuid.uuid4().hex
-    file_bytes = audio.read_bytes()
-    chunks = [
+    file_bytes = chunk.read_bytes()
+    parts = [
         f"--{boundary}\r\n".encode(),
         b'Content-Disposition: form-data; name="model"\r\n\r\n',
         b"whisper-1\r\n",
@@ -97,14 +147,14 @@ def _openai_whisper(audio: Path) -> dict[str, Any]:
         b"word\r\n",
         f"--{boundary}\r\n".encode(),
         (
-            f'Content-Disposition: form-data; name="file"; filename="{audio.name}"\r\n'
+            'Content-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
             "Content-Type: audio/wav\r\n\r\n"
         ).encode(),
         file_bytes,
         b"\r\n",
         f"--{boundary}--\r\n".encode(),
     ]
-    body = b"".join(chunks)
+    body = b"".join(parts)
     req = urllib.request.Request(
         "https://api.openai.com/v1/audio/transcriptions",
         data=body,
@@ -116,16 +166,7 @@ def _openai_whisper(audio: Path) -> dict[str, Any]:
     )
     with urllib.request.urlopen(req, timeout=300) as resp:
         payload = json.loads(resp.read().decode())
-    words = []
-    for word in payload.get("words") or []:
-        words.append(
-            {
-                "word": (word.get("word") or "").strip(),
-                "start": float(word.get("start") or 0),
-                "end": float(word.get("end") or 0),
-            }
-        )
-    return {"text": payload.get("text") or "", "words": words}
+    return payload
 
 
 def _faster_whisper(audio: Path) -> dict[str, Any]:
