@@ -8,6 +8,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
+from html import unescape as html_unescape
 from html.parser import HTMLParser
 
 
@@ -76,6 +77,35 @@ def search(query: str, limit: int = 5, backend: str | None = None) -> list[dict[
     return _duckduckgo(query, limit)
 
 
+def normalize_url(url: str) -> str:
+    """Key for spotting the same page twice: scheme and host case, the
+    fragment and a trailing slash do not matter; path and query do."""
+    parsed = urllib.parse.urlsplit(url.strip())
+    path = parsed.path.rstrip("/")
+    return urllib.parse.urlunsplit(
+        (parsed.scheme.lower(), parsed.netloc.lower(), path, parsed.query, "")
+    )
+
+
+def dedupe_results(results: list[dict[str, str]], limit: int) -> list[dict[str, str]]:
+    """Drop empty and repeated URLs (first one wins) so each page-fetch slot
+    goes to a different page."""
+    seen: set[str] = set()
+    unique = []
+    for item in results:
+        url = item.get("url") or ""
+        if not url:
+            continue
+        key = normalize_url(url)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+        if len(unique) >= limit:
+            break
+    return unique
+
+
 def _get(url: str, headers: dict[str, str] | None = None) -> str:
     req = urllib.request.Request(
         url,
@@ -110,7 +140,7 @@ def _tavily(query: str, limit: int) -> list[dict[str, str]]:
                 "snippet": item.get("content") or "",
             }
         )
-    return [item for item in results if item["url"]][:limit]
+    return dedupe_results(results, limit)
 
 
 def _brave(query: str, limit: int) -> list[dict[str, str]]:
@@ -129,7 +159,7 @@ def _brave(query: str, limit: int) -> list[dict[str, str]]:
                 "snippet": item.get("description") or "",
             }
         )
-    return [item for item in results if item["url"]][:limit]
+    return dedupe_results(results, limit)
 
 
 _DDG_LINK = re.compile(
@@ -150,24 +180,39 @@ def parse_duckduckgo_html(html: str, limit: int = 5) -> list[dict[str, str]]:
         href = match.group(1)
         title = re.sub(r"\s+", " ", _TAGS.sub(" ", match.group(2))).strip()
         url = _unwrap_ddg(href)
-        if not url.startswith("http"):
+        if url is None or not url.startswith("http"):
             continue
         snippet = snippets[index] if index < len(snippets) else ""
         results.append({"url": url, "title": title, "snippet": snippet})
-        if len(results) >= limit:
-            break
-    return results
+    return dedupe_results(results, limit)
 
 
-def _unwrap_ddg(href: str) -> str:
+def _is_ddg_host(netloc: str) -> bool:
+    host = netloc.lower().rsplit("@", 1)[-1].split(":", 1)[0]
+    return host == "duckduckgo.com" or host.endswith(".duckduckgo.com")
+
+
+def _unwrap_ddg(href: str) -> str | None:
+    """The real result URL, or None for DuckDuckGo's own links.
+
+    Ads (``/y.js``) are dropped. Other DuckDuckGo redirects are unwrapped when
+    their ``uddg`` parameter holds a real http(s) URL, and dropped otherwise.
+    """
+    href = html_unescape(href.strip())
     if href.startswith("//"):
         href = "https:" + href
     parsed = urllib.parse.urlparse(href)
-    if "duckduckgo.com" in parsed.netloc and parsed.path.startswith("/l/"):
-        qs = urllib.parse.parse_qs(parsed.query)
-        if qs.get("uddg"):
-            return urllib.parse.unquote(qs["uddg"][0])
-    return href
+    if not _is_ddg_host(parsed.netloc):
+        return href
+    if parsed.path.startswith("/y.js"):
+        return None
+    target = (urllib.parse.parse_qs(parsed.query).get("uddg") or [""])[0].strip()
+    target_parsed = urllib.parse.urlparse(target)
+    if target_parsed.scheme in {"http", "https"} and target_parsed.netloc and not _is_ddg_host(
+        target_parsed.netloc
+    ):
+        return target
+    return None
 
 
 _last_ddg = 0.0
