@@ -66,6 +66,7 @@ def test_missing_ffmpeg_end_to_end_has_no_traceback(tmp_path):
         "PATH": str(empty_bin),
         "PYTHONPATH": str(SRC),
         "ANTHROPIC_API_KEY": "unused",
+        "TAVILY_API_KEY": "unused",
         "HOME": str(tmp_path),
     }
     proc = subprocess.run(

@@ -199,6 +199,10 @@ def run(
         print(f"  claim model: {model_name or '(needs OPENAI_API_KEY or ANTHROPIC_API_KEY)'}")
         return {"dry_run": True, "estimates": calls}
 
+    # Pick the search backend before the slow download and transcription,
+    # so a missing search key is reported straight away.
+    backend = resolve_search(search_choice)
+
     transcript = cache.get("transcript", transcript_key)
     if transcript is None:
         # A fresh folder per run, so audio left over from another video
@@ -224,10 +228,11 @@ def run(
     judged: list[dict] = []
     for claim in claims:
         query = claim.text
-        search_key = query
+        # Results from one backend must not answer for another one.
+        search_key = f"{backend}\n{query}"
         hits = cache.get("search", search_key)
         if hits is None:
-            hits = search(query, limit=5, backend=search_choice)
+            hits = search(query, limit=5, backend=backend)
             cache.set("search", search_key, hits)
         passages = []
         pages: dict[str, str] = {}
