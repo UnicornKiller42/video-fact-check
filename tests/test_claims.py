@@ -192,3 +192,51 @@ def test_clock_style_hint_still_uses_word_timings():
     claims = parse_claims(raw, _transcript())
     assert len(claims) == 1
     assert (claims[0].start, claims[0].end) == (1.0, 3.0)
+
+
+def test_number_words_count_as_figures():
+    twelve = Claim("NASA landed twelve astronauts on the Moon", "s", 0.0, 1.0)
+    eleven = Claim("NASA landed eleven astronauts on the Moon", "s", 0.5, 1.5)
+    kept = dedupe_claims([twelve, eleven])
+    assert [claim.text for claim in kept] == [twelve.text, eleven.text]
+
+
+def test_number_words_match_digits_and_compounds_are_one_figure():
+    words = Claim("NASA landed a dozen astronauts on the Moon", "s", 0.0, 1.0)
+    digits = Claim("NASA landed 12 astronauts on the Moon", "s", 0.5, 1.5)
+    assert len(dedupe_claims([words, digits])) == 1
+    # Compound number words are one figure: 25 billion is not 20 billion.
+    cost = Claim("The mission cost twenty-five billion dollars", "s", 3.0, 4.0)
+    other_cost = Claim("The mission cost twenty billion dollars", "s", 3.0, 4.0)
+    assert len(dedupe_claims([cost, other_cost])) == 2
+
+
+def test_merge_keeps_text_span_and_times_from_one_claim():
+    long_text = Claim(
+        "NASA landed twelve astronauts on the Moon", "twelve astronauts", 1.4, 2.4
+    )
+    long_span = Claim(
+        "NASA landed twelve astronauts",
+        "In 1969 NASA landed twelve astronauts on the Moon",
+        0.0,
+        3.0,
+    )
+    for order in ([long_text, long_span], [long_span, long_text]):
+        (merged,) = dedupe_claims(order)
+        assert (merged.text, merged.transcript_span, merged.start, merged.end) == (
+            long_text.text,
+            long_text.transcript_span,
+            long_text.start,
+            long_text.end,
+        )
+
+
+def test_merged_claim_is_checked_again_against_earlier_claims():
+    short = Claim("Armstrong walked on the Moon", "a", 0.0, 1.0)
+    longest = Claim("Armstrong and Aldrin walked on the Moon together in July", "c", 2.0, 3.0)
+    middle = Claim("Armstrong and Aldrin walked on the Moon in July", "b", 1.0, 2.0)
+    # short and longest are not near-duplicates, but middle is close to both:
+    # once short absorbs middle it must be compared with longest again.
+    kept = dedupe_claims([short, longest, middle])
+    assert [claim.text for claim in kept] == [longest.text]
+    assert dedupe_claims(kept) == kept

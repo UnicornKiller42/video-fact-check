@@ -133,14 +133,114 @@ def _tokens(text: str) -> set[str]:
     return kept or set(words)
 
 
+_UNITS = {
+    word: value
+    for value, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+    )
+}
+_TENS = {
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+_SCALES = {"thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}
+_NUMBER_TOKEN = re.compile(r"^\d+(?:[.,]\d+)*$")
+
+
+def _is_number_word(word: str) -> bool:
+    return (
+        word in _UNITS
+        or word in _TENS
+        or word in _SCALES
+        or word in {"hundred", "dozen"}
+    )
+
+
+def _format_figure(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
+def _figures(text: str) -> set[str]:
+    """Figures in a claim, with number words written as digits.
+
+    "twelve", "a dozen" and "12" all give "12"; "25 billion" and
+    "twenty-five billion" both give "25000000000". Tokens that mix letters
+    and digits ("covid19") are kept as they are.
+    """
+    tokens = re.findall(r"[a-z0-9]+(?:[.,]\d+)*", text.lower())
+    figures: set[str] = set()
+    total = 0.0
+    current = 0.0
+    active = False
+    previous = ""
+
+    def flush() -> None:
+        nonlocal total, current, active
+        if active:
+            figures.add(_format_figure(total + current))
+        total = current = 0.0
+        active = False
+
+    for index, token in enumerate(tokens):
+        following = tokens[index + 1] if index + 1 < len(tokens) else ""
+        if _NUMBER_TOKEN.match(token):
+            flush()
+            try:
+                current = float(token.replace(",", ""))  # "1,000" -> 1000
+            except ValueError:  # "1.2.3"
+                figures.add(token)
+            else:
+                active = True
+        elif any(char.isdigit() for char in token):
+            flush()
+            figures.add(token)
+        elif token in _UNITS or token in _TENS:
+            value = _UNITS.get(token, _TENS.get(token, 0))
+            # "twenty five" and "hundred and five" continue one figure;
+            # "twelve eleven" or "25 twelve" are two.
+            continues = (previous in {"twenty", *_TENS} and token in _UNITS and 0 < value < 10) or (
+                previous in {"hundred", "and", *_SCALES}
+            )
+            if active and not continues:
+                flush()
+            current += value
+            active = True
+        elif token == "hundred":
+            current = (current or 1) * 100
+            active = True
+        elif token == "dozen":
+            current = (current or 1) * 12
+            active = True
+        elif token in _SCALES:
+            total += (current or 1) * _SCALES[token]
+            current = 0.0
+            active = True
+        elif token == "a" and not active and following in {"hundred", "dozen", *_SCALES}:
+            active = True  # "a dozen", "a million": the multiplier is one
+        elif token == "and" and active and previous in {"hundred", *_SCALES} and _is_number_word(following):
+            pass  # "one hundred and five"
+        else:
+            flush()
+        previous = token
+    flush()
+    return figures
+
+
 def _near_duplicate(left: Claim, right: Claim) -> bool:
     left_tokens = _tokens(left.text)
     right_tokens = _tokens(right.text)
     if not left_tokens or not right_tokens:
         return False
-    # Different figures ("in 1969" vs "in 1972") are different claims.
-    left_numbers = {token for token in left_tokens if any(c.isdigit() for c in token)}
-    right_numbers = {token for token in right_tokens if any(c.isdigit() for c in token)}
+    # Different figures ("in 1969" vs "in 1972", "twelve" vs "eleven") are
+    # different claims. Number words count as figures here only.
+    left_numbers = _figures(left.text)
+    right_numbers = _figures(right.text)
     if left_numbers and right_numbers and left_numbers != right_numbers:
         return False
     overlap = len(left_tokens & right_tokens)
@@ -161,27 +261,39 @@ def _near_duplicate(left: Claim, right: Claim) -> bool:
 
 
 def _merge(left: Claim, right: Claim) -> Claim:
-    text = left.text if len(left.text) >= len(right.text) else right.text
-    span = (
-        left.transcript_span
-        if len(left.transcript_span) >= len(right.transcript_span)
-        else right.transcript_span
-    )
+    """Keep the fuller claim whole: its text, span and the times of that span.
+
+    Mixing one claim's text with the other's span (or times) would quote the
+    video for words it does not contain. Ties keep the earlier claim.
+    """
+    chosen = right if len(right.text) > len(left.text) else left
     return Claim(
-        text=text,
-        transcript_span=span,
-        start=min(left.start, right.start),
-        end=max(left.end, right.end),
+        text=chosen.text,
+        transcript_span=chosen.transcript_span,
+        start=chosen.start,
+        end=chosen.end,
     )
 
 
 def dedupe_claims(claims: list[Claim]) -> list[Claim]:
+    """Merge near-duplicates; a merged claim is checked again against the rest.
+
+    The merged claim takes the place of the earliest claim it absorbed, so the
+    result does not depend on which pair happened to be compared first.
+    """
     kept: list[Claim] = []
     for claim in claims:
-        for index, previous in enumerate(kept):
-            if _near_duplicate(previous, claim):
-                kept[index] = _merge(previous, claim)
-                break
-        else:
-            kept.append(claim)
+        current = claim
+        position = len(kept)
+        merged = True
+        while merged:
+            merged = False
+            for index, previous in enumerate(kept):
+                if _near_duplicate(previous, current):
+                    current = _merge(previous, current)
+                    del kept[index]
+                    position = min(position, index)
+                    merged = True
+                    break
+        kept.insert(min(position, len(kept)), current)
     return kept
