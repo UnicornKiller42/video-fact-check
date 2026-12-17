@@ -85,6 +85,28 @@ def _extract_json_object(raw: str) -> dict:
     return data
 
 
+def parse_confidence(value: Any) -> float:
+    """0..1 from 0.85, "0.85", 85, or "85%"; 0.0 when unreadable."""
+    if isinstance(value, bool):
+        return 0.0
+    percent = False
+    if isinstance(value, str):
+        value = value.strip()
+        if value.endswith("%"):
+            percent = True
+            value = value[:-1].strip()
+    try:
+        confidence = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(confidence):
+        return 0.0
+    # Above 1 the model meant a percentage (85 means 0.85).
+    if percent or 1.0 < confidence <= 100.0:
+        confidence /= 100.0
+    return max(0.0, min(1.0, confidence))
+
+
 def judge_claim(provider: str, model: str, claim_text: str, passages: list[dict]) -> dict:
     user = json.dumps({"claim": claim_text, "passages": passages}, indent=2)
     raw = complete(provider, model, VERDICT_SYSTEM, user)
@@ -100,13 +122,7 @@ def judge_claim(provider: str, model: str, claim_text: str, passages: list[dict]
     verdict = str(data.get("verdict") or "unverifiable").strip().lower()
     if verdict not in VERDICTS:
         verdict = "unverifiable"
-    try:
-        confidence = float(data.get("confidence") or 0)
-    except (TypeError, ValueError):
-        confidence = 0.0
-    if not math.isfinite(confidence):
-        confidence = 0.0
-    confidence = max(0.0, min(1.0, confidence))
+    confidence = parse_confidence(data.get("confidence"))
     evidence = data.get("evidence") or []
     if not isinstance(evidence, list):
         evidence = []
@@ -212,8 +228,11 @@ def run(
         verified = filter_quotes(verdict["evidence"], pages)
         reasoning = verdict["reasoning"]
         label = verdict["verdict"]
+        confidence = verdict["confidence"]
         if label != "unverifiable" and not verified:
             label = "unverifiable"
+            # The old confidence belonged to the discarded verdict.
+            confidence = 0.0
             reasoning = (
                 reasoning + " Verdict downgraded: no quote survived verbatim checks."
             ).strip()
@@ -221,7 +240,7 @@ def run(
             {
                 **claim.to_dict(),
                 "verdict": label,
-                "confidence": verdict["confidence"],
+                "confidence": confidence,
                 "reasoning": reasoning,
                 "evidence": verified,
             }
