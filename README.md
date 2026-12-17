@@ -24,7 +24,7 @@ vfc path/to/clip.mp4 --max-claims 5 --model gpt-4o-mini
 
 Outputs `report/report.html`, `report/report.md`, and `report/report.json`.
 
-`vfc INPUT --dry-run` prints the estimated transcription, model, search, and page-fetch calls and does not contact those services. Re-runs read transcripts, search results, and fetched pages from `--cache` (default `.vfc-cache`).
+`vfc INPUT --dry-run` prints the estimated transcription, model, search, and page-fetch calls and does not contact those services. The Whisper API takes one upload per ten minutes of audio, so for a local file the dry run reads its length with ffprobe and counts the uploads. For a URL it does not look up the length and shows the count per 10 minutes instead. Re-runs read transcripts, search results, and fetched pages from `--cache` (default `.vfc-cache`).
 
 ## Keys
 

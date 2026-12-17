@@ -16,7 +16,7 @@ from vfc.quotes import filter_quotes
 from vfc.report import render_html, render_json, render_markdown
 from vfc.search import fetch_page, resolve_search, search
 from vfc.timestamps import youtube_video_id
-from vfc.transcribe import normalize_url, prepare_audio, transcribe
+from vfc.transcribe import CHUNK_SECONDS, media_duration, normalize_url, prepare_audio, transcribe
 
 CLAIM_SYSTEM = """You extract atomic, checkable factual claims from a transcript.
 Return JSON only: {"claims": [{"text": "...", "transcript_span": "exact words from the transcript", "start": 0.0, "end": 1.0, "kind": "fact"}]}.
@@ -55,15 +55,30 @@ def transcript_cache_key(source: str) -> str:
     return f"file:{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}"
 
 
+PER_CHUNK_NOTE = "1 call per 10 minutes of audio"
+
+
 def estimate_calls(
     *,
     transcript_cached: bool,
     max_claims: int,
     use_api_transcription: bool,
-) -> dict[str, int]:
+    audio_seconds: float | None = None,
+) -> dict[str, int | str]:
+    """Count the calls a run would make.
+
+    The Whisper API gets one upload per ten-minute chunk. When the length
+    of the audio is unknown, the API count is given as a rate instead.
+    """
     claims = max(0, max_claims)
+    api: int | str = 0
+    if use_api_transcription and not transcript_cached:
+        if audio_seconds:
+            api = max(1, math.ceil(audio_seconds / CHUNK_SECONDS))
+        else:
+            api = PER_CHUNK_NOTE
     return {
-        "transcription_api": 0 if transcript_cached or not use_api_transcription else 1,
+        "transcription_api": api,
         "transcription_local": 0 if transcript_cached or use_api_transcription else 1,
         "claim_extraction_llm": 1,
         "searches": claims,
@@ -166,10 +181,16 @@ def run(
     cached_transcript = cache.has("transcript", transcript_key)
     use_api = bool(os.environ.get("OPENAI_API_KEY"))
     if dry_run:
+        # Only a local file's length is probed. Looking up a URL's length
+        # would need the network, so its count stays a rate.
+        audio_seconds = None
+        if use_api and not cached_transcript and not normalize_url(source):
+            audio_seconds = media_duration(Path(source))
         calls = estimate_calls(
             transcript_cached=cached_transcript,
             max_claims=max_claims,
             use_api_transcription=use_api,
+            audio_seconds=audio_seconds,
         )
         print("Dry run. Estimated calls if nothing else is cached:")
         for name, count in calls.items():

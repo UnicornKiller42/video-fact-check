@@ -36,11 +36,14 @@ def is_url(source: str) -> bool:
     return normalize_url(source) is not None
 
 
-def run_tool(cmd: list[str]) -> None:
-    """Run ffmpeg or yt-dlp and turn failures into one readable message."""
+def run_tool(cmd: list[str]) -> str:
+    """Run ffmpeg, ffprobe or yt-dlp and turn failures into one readable message.
+
+    Returns whatever the tool printed to stdout.
+    """
     tool = cmd[0]
     try:
-        subprocess.run(cmd, check=True, capture_output=True)
+        result = subprocess.run(cmd, check=True, capture_output=True)
     except FileNotFoundError:
         raise SystemExit(
             f"{tool} is not installed or not on PATH. Install it and run vfc again."
@@ -52,6 +55,34 @@ def run_tool(cmd: list[str]) -> None:
         lines = [line for line in stderr.splitlines() if line.strip()][-5:]
         detail = "\n".join(lines) if lines else f"exit status {exc.returncode}"
         raise SystemExit(f"{tool} failed:\n{detail}") from None
+    stdout = getattr(result, "stdout", None) or b""
+    if isinstance(stdout, bytes):
+        stdout = stdout.decode("utf-8", errors="replace")
+    return stdout
+
+
+def media_duration(path: Path) -> float | None:
+    """Length of a local media file in seconds, or None if ffprobe can't tell."""
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        "-i",
+        str(path),
+    ]
+    try:
+        output = run_tool(cmd)
+    except SystemExit:
+        return None
+    try:
+        seconds = float(output.strip())
+    except ValueError:
+        return None
+    return seconds if seconds > 0 else None
 
 
 def extract_audio(source: Path, dest: Path) -> None:
