@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -11,6 +12,10 @@ import uuid
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+from vfc.errors import NETWORK_ERRORS, ServiceError, service_error
+
+WHISPER_SERVICE = "OpenAI Whisper API"
 
 
 _SCHEME = re.compile(r"^(https?)://", re.IGNORECASE)
@@ -176,15 +181,34 @@ def _openai_whisper(audio: Path) -> dict[str, Any]:
             text = (payload.get("text") or "").strip()
             if text:
                 texts.append(text)
-            for word in payload.get("words") or []:
-                words.append(
-                    {
-                        "word": (word.get("word") or "").strip(),
-                        "start": float(word.get("start") or 0) + offset,
-                        "end": float(word.get("end") or 0) + offset,
-                    }
-                )
+            raw_words = payload.get("words")
+            for word in raw_words if isinstance(raw_words, list) else []:
+                timed = _timed_word(word, offset)
+                if timed is not None:
+                    words.append(timed)
     return {"text": " ".join(texts), "words": words}
+
+
+def _timed_word(word: Any, offset: float) -> dict[str, Any] | None:
+    """One Whisper word with its times moved by offset, or None if unreadable.
+
+    A word whose start or end is not a number has no place in the timeline,
+    so it is left out rather than stopping the whole transcription.
+    """
+    if not isinstance(word, dict):
+        return None
+    try:
+        start = float(word.get("start") or 0)
+        end = float(word.get("end") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (math.isfinite(start) and math.isfinite(end)):
+        return None
+    return {
+        "word": str(word.get("word") or "").strip(),
+        "start": start + offset,
+        "end": end + offset,
+    }
 
 
 def _whisper_request(chunk: Path) -> dict[str, Any]:
@@ -219,8 +243,17 @@ def _whisper_request(chunk: Path) -> dict[str, Any]:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        payload = json.loads(resp.read().decode())
+    # A bad key, a rate limit, a dropped connection or a reply that is not
+    # JSON ends the run with one line naming the service, not a traceback.
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            payload = json.loads(resp.read().decode())
+    except NETWORK_ERRORS as exc:
+        raise service_error(WHISPER_SERVICE, exc) from exc
+    if not isinstance(payload, dict):
+        raise ServiceError(
+            f"The {WHISPER_SERVICE} request failed: the reply was not a JSON object"
+        )
     return payload
 
 

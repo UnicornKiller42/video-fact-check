@@ -12,7 +12,7 @@ NETWORK_ERRORS = (OSError, http.client.HTTPException, ValueError)
 
 
 class ServiceError(RuntimeError):
-    """A search or model API call failed; the message is one line."""
+    """A search, model or transcription API call failed; the message is one line."""
 
 
 def service_error(service: str, exc: BaseException) -> ServiceError:
