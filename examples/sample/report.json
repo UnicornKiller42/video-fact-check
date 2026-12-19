@@ -1,5 +1,8 @@
 {
   "input": "examples/fixture/transcript.json (synthetic sample, not a real video)",
+  "video_id": null,
+  "model": null,
+  "provider": null,
   "claims": [
     {
       "text": "NASA landed twelve astronauts on the Moon in 1969.",

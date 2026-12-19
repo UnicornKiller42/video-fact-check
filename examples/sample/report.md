@@ -13,7 +13,7 @@ Input: `examples/fixture/transcript.json (synthetic sample, not a real video)`
 
 Sources:
 
-- [../fixture/page.txt](../fixture/page.txt)
+- `../fixture/page.txt`
   > twelve astronauts walked on the Moon between 1969 and 1972
 
 ## 2. The Apollo mission cost 25 billion dollars.
@@ -25,7 +25,7 @@ Sources:
 
 Sources:
 
-- [../fixture/page.txt](../fixture/page.txt)
+- `../fixture/page.txt`
   > The Apollo program cost about 25.4 billion dollars
 
 Verdicts are model judgments over retrieved pages. A missing source means the claim could not be checked, not that it is false.

@@ -12,6 +12,10 @@ HERE = Path(__file__).parent
 SRC = "../fixture/page.txt"
 REPORT = {
     "input": "examples/fixture/transcript.json (synthetic sample, not a real video)",
+    # A real run fills these in; no video, model or provider was used here.
+    "video_id": None,
+    "model": None,
+    "provider": None,
     "claims": [
         {
             "text": "NASA landed twelve astronauts on the Moon in 1969.",

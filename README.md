@@ -12,6 +12,8 @@ It's a research aid, not a judge. Please open the sources yourself before you sh
 
 ## Quickstart
 
+Needs Python 3.10+ and ffmpeg (with ffprobe) on your PATH.
+
 ```bash
 pip install .
 # local transcription when OPENAI_API_KEY is unset:
@@ -23,6 +25,15 @@ vfc path/to/clip.mp4 --max-claims 5 --model gpt-4o-mini
 ```
 
 Outputs `report/report.html`, `report/report.md`, and `report/report.json`.
+
+| Option | Default |
+| --- | --- |
+| `-o`, `--output` | `vfc-out` |
+| `--max-claims` | 8 |
+| `--search tavily\|brave\|duckduckgo` | Tavily if `TAVILY_API_KEY` is set, else Brave |
+| `--provider openai\|anthropic` | OpenAI if `OPENAI_API_KEY` is set, else Anthropic |
+| `--model` | `gpt-4o-mini` for OpenAI, `claude-3-5-haiku-latest` for Anthropic |
+| `--cache` | `.vfc-cache` |
 
 A local file can have any name, spaces and colons included (`talk: part 1.mp4`); vfc hands it to ffmpeg as a plain file, not as a protocol such as `http:`. A `.wav` file is used as it is, unless its name holds a colon: then vfc first copies it through ffmpeg, because the local Whisper model would read the name as a protocol.
 
@@ -47,7 +58,7 @@ With no OpenAI key, transcription uses local `faster-whisper` (`pip install '.[l
 
 Search uses Tavily when `TAVILY_API_KEY` is set, otherwise Brave when `BRAVE_API_KEY` or `BRAVE_SEARCH_API_KEY` is set. DuckDuckGo is not used unless you pass `--search duckduckgo` or set `VFC_ALLOW_DDG=1`. DuckDuckGo search reads DuckDuckGo's HTML results page. This is an unofficial method, not a DuckDuckGo API, it is subject to DuckDuckGo's terms of use, and you use it at your own risk.
 
-Each claim gets up to three different pages. Search results that differ only in `http` or `https`, a default port (`:80` for http, `:443` for https), a trailing slash, the `#fragment` or tracking parameters such as `utm_source`, `fbclid` or `gclid` count as the same page, and the https link is the one kept.
+Each claim gets up to three different pages. Search results that differ only in `http` or `https`, a default port (`:80` for http, `:443` for https), a trailing slash, the `#fragment` or tracking parameters such as `utm_source`, `fbclid` or `gclid` count as the same page, and the https link is the one kept. Each page is fetched only from a public address: a link or redirect to localhost or a private IP address is skipped, though host names are not looked up first. The first 6,000 characters of each page go to the model.
 
 Downloading videos: vfc uses yt-dlp to download audio from URLs. You are responsible for complying with the terms of service of the sites you download from and with copyright law, and you should only process videos you have the right to download. vfc does not bypass DRM.
 
