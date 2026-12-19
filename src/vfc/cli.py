@@ -26,7 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--cache",
         default=".vfc-cache",
-        help="cache directory for transcripts, searches, and pages",
+        help="cache directory for transcripts, searches, pages, and model replies",
     )
     parser.add_argument("--model", default=None, help="chat model name for the chosen provider")
     parser.add_argument(

@@ -7,7 +7,7 @@ import math
 import re
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from vfc.cache import DiskCache
 from vfc.claims import parse_claims
@@ -16,7 +16,14 @@ from vfc.quotes import filter_quotes
 from vfc.report import render_html, render_json, render_markdown
 from vfc.search import fetch_page, is_fetchable_url, resolve_search, search
 from vfc.timestamps import youtube_video_id
-from vfc.transcribe import CHUNK_SECONDS, media_duration, normalize_url, prepare_audio, transcribe
+from vfc.transcribe import (
+    CHUNK_OVERLAP_SECONDS,
+    CHUNK_SECONDS,
+    media_duration,
+    normalize_url,
+    prepare_audio,
+    transcribe,
+)
 
 CLAIM_SYSTEM = """You extract atomic, checkable factual claims from a transcript.
 Return JSON only: {"claims": [{"text": "...", "transcript_span": "exact words from the transcript", "start": 0.0, "end": 1.0, "kind": "fact"}]}.
@@ -74,7 +81,9 @@ def estimate_calls(
     api: int | str = 0
     if use_api_transcription and not transcript_cached:
         if audio_seconds:
-            api = max(1, math.ceil(audio_seconds / CHUNK_SECONDS))
+            api = max(
+                1, math.ceil((audio_seconds - CHUNK_OVERLAP_SECONDS) / CHUNK_SECONDS)
+            )
         else:
             api = PER_CHUNK_NOTE
     return {
@@ -124,9 +133,57 @@ def parse_confidence(value: Any) -> float:
     return max(0.0, min(1.0, confidence))
 
 
-def judge_claim(provider: str, model: str, claim_text: str, passages: list[dict]) -> dict:
+def cached_complete(
+    cache: DiskCache | None,
+    provider: str,
+    model: str,
+    system: str,
+    user: str,
+    check: Callable[[str], Any] | None = None,
+) -> str:
+    """complete(), with each readable reply kept in the cache.
+
+    A run stopped late, by Ctrl-C or a failed call, then costs no model
+    calls for the claims and verdicts it already has. A reply that check
+    rejects with ValueError is returned but not kept, so a rerun asks again.
+    """
+    key = json.dumps([provider, model, system, user])
+    if cache is not None:
+        raw = cache.get("llm", key)
+        if isinstance(raw, str):
+            return raw
+    raw = complete(provider, model, system, user)
+    if cache is None:
+        return raw
+    try:
+        if check is not None:
+            check(raw)
+    except ValueError:
+        return raw
+    cache.set("llm", key, raw)
+    return raw
+
+
+def _require_claims(raw: str, transcript: dict, max_claims: int) -> None:
+    """Raise ValueError unless raw reads as at least one claim.
+
+    A reply with no claims is not kept, so a rerun asks the model again.
+    """
+    if not parse_claims(raw, transcript, max_claims=max_claims):
+        raise ValueError("the model's reply holds no claims")
+
+
+def judge_claim(
+    provider: str,
+    model: str,
+    claim_text: str,
+    passages: list[dict],
+    cache: DiskCache | None = None,
+) -> dict:
     user = json.dumps({"claim": claim_text, "passages": passages}, indent=2)
-    raw = complete(provider, model, VERDICT_SYSTEM, user)
+    raw = cached_complete(
+        cache, provider, model, VERDICT_SYSTEM, user, check=_extract_json_object
+    )
     try:
         data = _extract_json_object(raw)
     except ValueError:
@@ -192,10 +249,16 @@ def run(
             use_api_transcription=use_api,
             audio_seconds=audio_seconds,
         )
+        # A dry run needs no keys: a missing search key is shown, as a
+        # missing model key is, instead of ending the run half printed.
+        try:
+            backend_name = resolve_search(search_choice)
+        except SystemExit as exc:
+            backend_name = f"(not available: {exc.code})"
         print("Dry run. Estimated calls if nothing else is cached:")
         for name, count in calls.items():
             print(f"  {name}: {count}")
-        print(f"  search backend: {resolve_search(search_choice)}")
+        print(f"  search backend: {backend_name}")
         print(f"  claim model: {model_name or '(needs OPENAI_API_KEY or ANTHROPIC_API_KEY)'}")
         return {"dry_run": True, "estimates": calls}
 
@@ -212,7 +275,8 @@ def run(
             transcript = transcribe(audio)
         cache.set("transcript", transcript_key, transcript)
 
-    raw_claims = complete(
+    raw_claims = cached_complete(
+        cache,
         provider_name,
         model_name,
         CLAIM_SYSTEM,
@@ -223,6 +287,7 @@ def run(
                 "max_claims": max_claims,
             }
         ),
+        check=lambda raw: _require_claims(raw, transcript, max_claims),
     )
     claims = parse_claims(raw_claims, transcript, max_claims=max_claims)
     judged: list[dict] = []
@@ -256,7 +321,7 @@ def run(
                     "text": (page or "")[:6000],
                 }
             )
-        verdict = judge_claim(provider_name, model_name, claim.text, passages)
+        verdict = judge_claim(provider_name, model_name, claim.text, passages, cache)
         verified = filter_quotes(verdict["evidence"], pages)
         reasoning = verdict["reasoning"]
         label = verdict["verdict"]

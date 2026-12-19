@@ -90,7 +90,7 @@ def test_markdown_link_survives_parens_and_spaces():
 
 def test_markdown_multiline_quote_stays_in_blockquote():
     md = _md_with("https://example.test/a", "line one\n# not a heading\nline three")
-    assert "  > line one\n  > # not a heading\n  > line three" in md
+    assert "  > line one\n  > \\# not a heading\n  > line three" in md
     assert "\n# not a heading" not in md
 
 
@@ -147,5 +147,5 @@ def test_markdown_multiline_text_stays_inside_its_list_item():
     md = render_markdown(report)
     assert "## 1. Twelve astronauts walked on the Moon." in md
     assert "- Transcript: “landed twelve astronauts”" in md
-    assert "- Why: The NASA page lists the crews. # All twelve are named there." in md
+    assert "- Why: The NASA page lists the crews. \\# All twelve are named there." in md
     assert "\n# All twelve" not in md

@@ -8,18 +8,29 @@ import os
 import re
 import subprocess
 import tempfile
+import unicodedata
 import uuid
+import wave
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 from vfc.errors import NETWORK_ERRORS, ServiceError, service_error
+from vfc.timestamps import _norm
 
 WHISPER_SERVICE = "OpenAI Whisper API"
 
 
 _SCHEME = re.compile(r"^(https?)://", re.IGNORECASE)
-_BARE_YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "youtu.be"}
+_BARE_YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "youtube-nocookie.com",
+    "www.youtube-nocookie.com",
+}
 
 
 def normalize_url(source: str) -> str | None:
@@ -66,6 +77,17 @@ def run_tool(cmd: list[str]) -> str:
     return stdout
 
 
+def ffmpeg_input(path: Path) -> str:
+    """The path as ffmpeg and ffprobe should read it.
+
+    ffmpeg takes "name:" at the start of an input as a protocol, so a file
+    called "talk: part 1.mp4" fails with "Protocol not found". The file:
+    prefix makes it read such a name as a plain local file.
+    """
+    text = str(path)
+    return "file:" + text if ":" in text else text
+
+
 def media_duration(path: Path) -> float | None:
     """Length of a local media file in seconds, or None if ffprobe can't tell."""
     cmd = [
@@ -77,7 +99,7 @@ def media_duration(path: Path) -> float | None:
         "-of",
         "default=noprint_wrappers=1:nokey=1",
         "-i",
-        str(path),
+        ffmpeg_input(path),
     ]
     try:
         output = run_tool(cmd)
@@ -96,7 +118,7 @@ def extract_audio(source: Path, dest: Path) -> None:
         "ffmpeg",
         "-y",
         "-i",
-        str(source),
+        ffmpeg_input(source),
         "-vn",
         "-ac",
         "1",
@@ -146,47 +168,281 @@ def transcribe(audio: Path) -> dict[str, Any]:
 # The Whisper API takes at most 25 MB per upload. Ten minutes of 16 kHz
 # mono 16-bit WAV is about 19 MB, so each chunk stays under the limit.
 CHUNK_SECONDS = 600
+# Each chunk runs this much past the start of the next one, so a word said
+# across a boundary is heard whole by at least one upload. 602 seconds is
+# still about 19 MB.
+CHUNK_OVERLAP_SECONDS = 2
+
+
+def _write_chunks(audio: Path, folder: Path) -> list[Path]:
+    """Cut a WAV into CHUNK_SECONDS pieces that overlap by CHUNK_OVERLAP_SECONDS.
+
+    Chunk k starts at k * CHUNK_SECONDS. A chunk already runs into the
+    next CHUNK_OVERLAP_SECONDS, so audio that ends within them gets no
+    chunk of its own: such a chunk would hold nothing new, and could be a
+    single frame.
+    """
+    chunks = []
+    with wave.open(str(audio), "rb") as src:
+        rate = src.getframerate()
+        total = src.getnframes()
+        step = CHUNK_SECONDS * rate
+        overlap = CHUNK_OVERLAP_SECONDS * rate
+        span = step + overlap
+        stop = max(total - overlap, 1) if total else 0
+        for index, first in enumerate(range(0, stop, step)):
+            src.setpos(first)
+            frames = src.readframes(min(span, total - first))
+            chunk = folder / f"chunk{index:03d}.wav"
+            with wave.open(str(chunk), "wb") as dst:
+                dst.setparams(src.getparams())
+                dst.writeframes(frames)
+            chunks.append(chunk)
+    return chunks
+
+
+def _merge_chunks(results: list[tuple[str, list[dict[str, Any]]]]) -> dict[str, Any]:
+    """Join per-chunk text and timed words, dropping the overlap's repeats.
+
+    results holds each chunk's text and its words, already moved to video
+    time. Halfway through each overlap is a cut: words starting before it
+    come from the earlier chunk, the rest from the later one. A word said
+    across the plain boundary starts before the cut, so the earlier chunk's
+    whole copy is kept and the later chunk's clipped copy is dropped.
+
+    The two chunks time the same word a little differently, so a word said
+    right at the cut could start before it in one chunk and after it in the
+    other, and be written twice or not at all. So the later chunk picks up
+    after its own copy of the earlier chunk's last word when it has one
+    nearby, and goes by the cut only when it has none. A copy counts only
+    when the words before it match the words already kept, so a nearby
+    second "the" in "the the" is not taken for it.
+    """
+    texts: list[str] = []
+    words: list[dict[str, Any]] = []
+    joined = ""
+    last = len(results) - 1
+    for index, (text, chunk_words) in enumerate(results):
+        high = (index + 1) * CHUNK_SECONDS + CHUNK_OVERLAP_SECONDS / 2
+        if index == last:
+            high = math.inf
+        if index:
+            low = index * CHUNK_SECONDS + CHUNK_OVERLAP_SECONDS / 2
+            if not results[index - 1][0] and not results[index - 1][1]:
+                # The earlier chunk heard nothing, so nothing of the overlap
+                # was kept from it: keep all of it from this one.
+                low = -math.inf
+            after = _copy_of(words, chunk_words, index * CHUNK_SECONDS)
+            if after is None:
+                keep = [low <= word["start"] < high for word in chunk_words]
+            else:
+                keep = [i > after and word["start"] < high for i, word in enumerate(chunk_words)]
+        else:
+            keep = [word["start"] < high for word in chunk_words]
+        kept = [i for i, flag in enumerate(keep) if flag]
+        words.extend(chunk_words[i] for i in kept)
+        glue = ""
+        if len(kept) < len(chunk_words):
+            text, glue = _trim_kept(text, chunk_words, kept)
+        if text:
+            # A cut inside "well-known" leaves "well-" and "known": no space.
+            if glue and joined.endswith(glue):
+                joined += text
+            else:
+                joined = _join_texts([joined, text]) if joined else text
+    return {"text": joined, "words": words}
+
+
+# How far apart two chunks may time the same word.
+_SAME_WORD_SECONDS = 0.5
+
+
+def _copy_of(
+    merged: list[dict[str, Any]], chunk_words: list[dict[str, Any]], chunk_start: float
+) -> int | None:
+    """Index of the later chunk's copy of the last word kept so far.
+
+    A copy has the same text and is timed within _SAME_WORD_SECONDS of it.
+    The later chunk heard everything from chunk_start on, so the kept words
+    before the last one must show up, in order, right before the copy, as
+    far back as chunk_start + _SAME_WORD_SECONDS. Otherwise the candidate
+    is another instance of a common word ("the the", or a "the" said just
+    before when the later chunk missed the real copy), and starting after
+    it would repeat or drop words. Kept words from chunk_start on that are
+    missing before the copy are taken as clipped or misheard at the later
+    chunk's start, so the candidate is rejected when one of them shows up
+    after it instead. Of the copies that pass, the one whose run of matching
+    words before it is longest wins, then the one timed closest; with none,
+    the caller goes by the cut.
+    """
+    if not merged or not merged[-1]["word"]:
+        return None
+    word = merged[-1]
+    reach, first = _copies_after(merged, chunk_words, chunk_start)
+    best = None
+    for i, other in enumerate(chunk_words):
+        distance = abs(other["start"] - word["start"])
+        if distance > _SAME_WORD_SECONDS or not _same(other, word):
+            continue
+        run = 1
+        while run <= i and run < len(merged) and _same(chunk_words[i - run], merged[-1 - run]):
+            run += 1
+        if run < len(merged) and merged[-1 - run]["start"] >= chunk_start + _SAME_WORD_SECONDS:
+            continue
+        unmatched = len(merged) - run
+        if unmatched > first and reach[unmatched - 1 - first] > i:
+            continue
+        if best is None or (run, -distance) > best[0]:
+            best = ((run, -distance), i)
+    return None if best is None else best[1]
+
+
+def _copies_after(
+    merged: list[dict[str, Any]], chunk_words: list[dict[str, Any]], chunk_start: float
+) -> tuple[list[int], int]:
+    """For the kept words from chunk_start on, before the last one.
+
+    Returns first, the index in merged where they begin, and reach, where
+    reach[j - first] is the highest index in chunk_words that holds a copy
+    (same text, timed within _SAME_WORD_SECONDS) of any of merged[first..j],
+    or -1. A candidate at i is an earlier instance when one of the kept words
+    missing before it has a copy after it, that is when reach > i.
+    """
+    first = len(merged) - 1
+    while first > 0 and merged[first - 1]["start"] >= chunk_start:
+        first -= 1
+    reach: list[int] = []
+    highest = -1
+    for kept in merged[first:-1]:
+        for index in range(len(chunk_words) - 1, highest, -1):
+            other = chunk_words[index]
+            if abs(other["start"] - kept["start"]) <= _SAME_WORD_SECONDS and _same(other, kept):
+                highest = index
+                break
+        reach.append(highest)
+    return reach, first
+
+
+def _same(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    return bool(one["word"]) and _norm(one["word"]) == _norm(other["word"])
+
+
+def _trim_text(
+    text: str, chunk_words: list[dict[str, Any]], low: float, high: float
+) -> str:
+    """A chunk's text without the words that start before low or from high on."""
+    kept = [i for i, word in enumerate(chunk_words) if low <= word["start"] < high]
+    return _trim_kept(text, chunk_words, kept)[0]
+
+
+def _trim_kept(
+    text: str, chunk_words: list[dict[str, Any]], kept: list[int]
+) -> tuple[str, str]:
+    """A chunk's text cut down to the words at the indexes in kept.
+
+    The words are found in order in the text, and only the stretch before
+    the first kept word and after the last kept word is cut, so punctuation
+    and spacing in between stay as Whisper wrote them. Punctuation stuck to
+    a kept word ("$1,000", "fact.") stays with it. When the words can't be
+    found in order, the kept words joined by spaces stand in for the text.
+
+    Also returns what stood between the first kept word and the word before
+    it when that holds no space ("-" in "well-known"), else "".
+    """
+    if not kept:
+        return "", ""
+    spans: list[tuple[int, int]] = []
+    cursor = 0
+    for word in chunk_words:
+        if not word["word"]:
+            spans.append((cursor, cursor))
+            continue
+        found = text.find(word["word"], cursor)
+        if found < 0:
+            return " ".join(chunk_words[i]["word"] for i in kept), ""
+        spans.append((found, found + len(word["word"])))
+        cursor = found + len(word["word"])
+    first, final = kept[0], kept[-1]
+    start, glue = 0, ""
+    if first:
+        left, right = spans[first - 1][1], spans[first][0]
+        start = _gap_cut(text, left, right)
+        if start == right:
+            glue = text[left:right]
+    end = len(text)
+    if final < len(chunk_words) - 1:
+        end = _gap_cut(text, spans[final][1], spans[final + 1][0])
+    return text[start:end].strip(), glue
+
+
+def _gap_cut(text: str, left: int, right: int) -> int:
+    """Where to cut the text between two words that go to different chunks.
+
+    The cut is at the last space in between, so what sits before it (a
+    comma, " —") stays with the earlier word and what sits after it (an
+    opening quote) with the later one. With no space in between
+    ("well-known"), all of it stays with the earlier word. Either way the
+    earlier and the later chunk cut at the same place, so nothing in the
+    gap is lost or written twice.
+    """
+    for index in range(right - 1, left - 1, -1):
+        if text[index].isspace():
+            return index
+    return right
+
+
+def _unspaced(char: str) -> bool:
+    """True for Chinese and Japanese characters, written without spaces."""
+    return unicodedata.east_asian_width(char) in ("W", "F") and not (
+        unicodedata.name(char, "").startswith("HANGUL")
+    )
+
+
+def _join_texts(texts: list[str]) -> str:
+    """Join chunk texts with a space, except between two unspaced characters."""
+    joined = ""
+    for text in texts:
+        if joined and not (_unspaced(joined[-1]) and _unspaced(text[0])):
+            joined += " "
+        joined += text
+    return joined
 
 
 def _openai_whisper(audio: Path) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="vfc-chunks-") as tmp:
-        pattern = Path(tmp) / "chunk%03d.wav"
+        full = Path(tmp) / "audio.wav"
         # Always re-encode, even WAV input, so chunk sizes are predictable.
         run_tool(
             [
                 "ffmpeg",
                 "-y",
                 "-i",
-                str(audio),
+                ffmpeg_input(audio),
                 "-vn",
                 "-ac",
                 "1",
                 "-ar",
                 "16000",
-                "-f",
-                "segment",
-                "-segment_time",
-                str(CHUNK_SECONDS),
-                str(pattern),
+                "-c:a",
+                "pcm_s16le",
+                str(full),
             ]
         )
-        chunks = sorted(Path(tmp).glob("chunk*.wav"))
+        chunks = _write_chunks(full, Path(tmp)) if full.exists() else []
         if not chunks:
             raise SystemExit("ffmpeg did not produce any audio to transcribe.")
-        texts = []
-        words = []
+        results = []
         for index, chunk in enumerate(chunks):
             offset = index * CHUNK_SECONDS
             payload = _whisper_request(chunk)
             text = (payload.get("text") or "").strip()
-            if text:
-                texts.append(text)
             raw_words = payload.get("words")
-            for word in raw_words if isinstance(raw_words, list) else []:
-                timed = _timed_word(word, offset)
-                if timed is not None:
-                    words.append(timed)
-    return {"text": " ".join(texts), "words": words}
+            timed = [
+                _timed_word(word, offset)
+                for word in (raw_words if isinstance(raw_words, list) else [])
+            ]
+            results.append((text, [word for word in timed if word is not None]))
+    return _merge_chunks(results)
 
 
 def _timed_word(word: Any, offset: float) -> dict[str, Any] | None:
@@ -286,7 +542,10 @@ def prepare_audio(source: str, work: Path) -> Path:
     path = Path(source)
     if not path.exists():
         raise SystemExit(f"file not found: {source}")
-    if path.suffix.lower() == ".wav":
+    # A .wav is used as it is, unless its name holds a colon: faster-whisper
+    # (PyAV) would read "talk: a.wav" as a protocol and fail with "Protocol
+    # not found", so it is copied through ffmpeg, which gets a file: prefix.
+    if path.suffix.lower() == ".wav" and ":" not in str(path):
         return path
     dest = work / "audio.wav"
     extract_audio(path, dest)

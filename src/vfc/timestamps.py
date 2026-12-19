@@ -7,6 +7,12 @@ import string
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+# YouTube IDs use only letters, digits, "-" and "_". Anything else is not an
+# ID, and would break out of the deep link written into the reports.
+# fullmatch, not "$": "$" also matches before a final newline, so
+# "watch?v=abc%0A" would give the ID "abc\n".
+_VIDEO_ID = re.compile(r"[A-Za-z0-9_-]+")
+
 
 def format_timestamp(seconds: float) -> str:
     total = max(0, int(seconds))
@@ -17,20 +23,47 @@ def format_timestamp(seconds: float) -> str:
     return f"{minutes}:{secs:02d}"
 
 
+def is_youtube_video_id(value: Any) -> bool:
+    """True only for a non-empty string of letters, digits, "-" and "_"."""
+    return isinstance(value, str) and _VIDEO_ID.fullmatch(value) is not None
+
+
 def youtube_video_id(url: str) -> str | None:
+    video_id = _raw_video_id(url)
+    if video_id and is_youtube_video_id(video_id):
+        return video_id
+    return None
+
+
+_YOUTUBE_HOSTS = {"youtube.com", "m.youtube.com", "music.youtube.com"}
+_NOCOOKIE_HOSTS = {"youtube-nocookie.com"}
+# Embed paths that name a playlist or a channel's live stream, not a video.
+# Both are 11 characters of the ID alphabet, so the ID check lets them pass.
+_NOT_VIDEO_IDS = {"videoseries", "live_stream"}
+
+
+def _raw_video_id(url: str) -> str | None:
     if not url or "://" not in url:
         return None
-    parsed = urlparse(url)
-    host = parsed.netloc.lower().removeprefix("www.")
+    try:
+        parsed = urlparse(url)
+        # hostname drops a port and user info and lowercases the host;
+        # netloc would keep "youtube.com:443" and so miss the ID.
+        host = (parsed.hostname or "").rstrip(".").removeprefix("www.")
+    except ValueError:
+        return None
     if host == "youtu.be":
         video_id = parsed.path.strip("/").split("/")[0]
         return video_id or None
-    if host in {"youtube.com", "m.youtube.com", "music.youtube.com"}:
-        if parsed.path == "/watch":
+    if host in _YOUTUBE_HOSTS or host in _NOCOOKIE_HOSTS:
+        if parsed.path == "/watch" and host in _YOUTUBE_HOSTS:
             ids = parse_qs(parsed.query).get("v", [])
             return ids[0] if ids else None
-        match = re.match(r"^/(embed|shorts|live)/([^/?#]+)", parsed.path)
-        if match:
+        pattern = r"^/(embed)/([^/?#]+)" if host in _NOCOOKIE_HOSTS else (
+            r"^/(embed|shorts|live)/([^/?#]+)"
+        )
+        match = re.match(pattern, parsed.path)
+        if match and match.group(2) not in _NOT_VIDEO_IDS:
             return match.group(2)
     return None
 

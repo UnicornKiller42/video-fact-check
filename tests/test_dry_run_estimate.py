@@ -57,7 +57,7 @@ def test_media_duration_is_none_when_ffprobe_has_no_answer(monkeypatch, tmp_path
 
 @pytest.mark.parametrize(
     "seconds, expected",
-    [(45 * 60, 5), (600, 1), (601, 2), (30, 1)],
+    [(45 * 60, 5), (600, 1), (601, 1), (603, 2), (30, 1)],
 )
 def test_dry_run_counts_one_api_call_per_ten_minute_chunk(
     monkeypatch, tmp_path, capsys, seconds, expected

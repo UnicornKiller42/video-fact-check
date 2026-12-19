@@ -1,16 +1,25 @@
 import json
+import wave
 from pathlib import Path
 
 import vfc.transcribe as transcribe_mod
 
 
 def _fake_ffmpeg(monkeypatch, chunk_count, calls):
+    """Write a WAV just long enough for chunk_count ten-minute chunks.
+
+    It uses 100 frames a second, so the file stays small.
+    """
+
     def fake_run(cmd, check, capture_output):
         calls.append(cmd)
         assert cmd[0] == "ffmpeg"
-        pattern = Path(cmd[-1])
-        for n in range(chunk_count):
-            (pattern.parent / (pattern.name % n)).write_text(f"chunk{n}")
+        seconds = (chunk_count - 1) * transcribe_mod.CHUNK_SECONDS + 30
+        with wave.open(cmd[-1], "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(100)
+            out.writeframes(b"\0\0" * 100 * seconds)
 
     monkeypatch.setattr(transcribe_mod.subprocess, "run", fake_run)
 
@@ -22,11 +31,11 @@ def test_api_path_splits_into_ten_minute_chunks_and_offsets_words(monkeypatch, t
     uploaded = []
 
     def fake_request(chunk):
-        n = int(Path(chunk).read_text().removeprefix("chunk"))
+        n = int(Path(chunk).stem.removeprefix("chunk"))
         uploaded.append(n)
         return {
             "text": f"part {n}",
-            "words": [{"word": f" w{n}", "start": 1.0, "end": 1.5}],
+            "words": [{"word": f" w{n}", "start": 3.0, "end": 3.5}],
         }
 
     monkeypatch.setattr(transcribe_mod, "_whisper_request", fake_request)
@@ -38,17 +47,15 @@ def test_api_path_splits_into_ten_minute_chunks_and_offsets_words(monkeypatch, t
     assert uploaded == [0, 1, 2]
     assert result["text"] == "part 0 part 1 part 2"
     assert result["words"] == [
-        {"word": "w0", "start": 1.0, "end": 1.5},
-        {"word": "w1", "start": 601.0, "end": 601.5},
-        {"word": "w2", "start": 1201.0, "end": 1201.5},
+        {"word": "w0", "start": 3.0, "end": 3.5},
+        {"word": "w1", "start": 603.0, "end": 603.5},
+        {"word": "w2", "start": 1203.0, "end": 1203.5},
     ]
-    # One ffmpeg call re-encodes the WAV to 16 kHz mono and splits it.
+    # One ffmpeg call re-encodes the input to 16 kHz mono WAV.
     (cmd,) = calls
     assert cmd[cmd.index("-i") + 1] == str(audio)
     assert cmd[cmd.index("-ar") + 1] == "16000"
     assert cmd[cmd.index("-ac") + 1] == "1"
-    assert cmd[cmd.index("-f") + 1] == "segment"
-    assert cmd[cmd.index("-segment_time") + 1] == "600"
 
 
 def test_local_whisper_path_does_not_chunk(monkeypatch, tmp_path):

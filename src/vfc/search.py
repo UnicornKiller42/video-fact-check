@@ -123,32 +123,64 @@ class _PublicOnlyRedirect(urllib.request.HTTPRedirectHandler):
 _page_opener = urllib.request.build_opener(_PublicOnlyRedirect)
 
 
+# Query parameters that only say where a click came from. Two links that
+# differ only in these point at the same page.
+_TRACKING_PARAMS = {"fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "igshid", "yclid"}
+
+
+def _is_tracking_param(pair: str) -> bool:
+    name = urllib.parse.unquote_plus(pair.split("=", 1)[0]).strip().lower()
+    return name.startswith("utm_") or name in _TRACKING_PARAMS
+
+
 def normalize_url(url: str) -> str:
-    """Key for spotting the same page twice: scheme and host case, the
-    fragment and a trailing slash do not matter; path and query do."""
-    parsed = urllib.parse.urlsplit(url.strip())
+    """Key for spotting the same page twice: http and https, scheme and host
+    case, a default port, the fragment, a trailing slash and tracking
+    parameters (utm_*, fbclid, gclid, ...) do not matter; path and the
+    other query parameters do."""
+    try:
+        parsed = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        # "http://[oops" is no URL urlsplit can read. Keyed as written, it
+        # stays one result instead of ending the whole search.
+        return url.strip()
+    scheme = parsed.scheme.lower()
+    netloc = parsed.netloc.lower()
+    # A port is the default only for its own scheme: http on 443 or https
+    # on 80 is a different server. Strip it before http becomes https.
+    default_port = {"http": ":80", "https": ":443"}.get(scheme)
+    if default_port:
+        netloc = netloc.removesuffix(default_port)
+    if scheme == "http":
+        scheme = "https"
     path = parsed.path.rstrip("/")
-    return urllib.parse.urlunsplit(
-        (parsed.scheme.lower(), parsed.netloc.lower(), path, parsed.query, "")
+    query = "&".join(
+        pair for pair in parsed.query.split("&") if pair and not _is_tracking_param(pair)
     )
+    return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
 
 
 def dedupe_results(results: list[dict[str, str]], limit: int) -> list[dict[str, str]]:
-    """Drop empty and repeated URLs (first one wins) so each page-fetch slot
-    goes to a different page."""
-    seen: set[str] = set()
-    unique = []
+    """Drop empty and repeated URLs so each page-fetch slot goes to a
+    different page. The first one wins, except that an https copy replaces
+    an http one in its place."""
+    seen: dict[str, int] = {}
+    unique: list[dict[str, str]] = []
     for item in results:
         url = item.get("url") or ""
         if not url:
             continue
         key = normalize_url(url)
         if key in seen:
+            index = seen[key]
+            kept = unique[index].get("url") or ""
+            if kept.lower().startswith("http:") and url.lower().startswith("https:"):
+                unique[index] = item
             continue
-        seen.add(key)
-        unique.append(item)
         if len(unique) >= limit:
-            break
+            continue
+        seen[key] = len(unique)
+        unique.append(item)
     return unique
 
 

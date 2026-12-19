@@ -13,8 +13,13 @@ from vfc.errors import ServiceError
 
 def _one_chunk(monkeypatch):
     def fake_run(cmd, check, capture_output):
-        pattern = Path(cmd[-1])
-        (pattern.parent / (pattern.name % 0)).write_bytes(b"pcm")
+        import wave
+
+        with wave.open(cmd[-1], "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(16000)
+            out.writeframes(b"\0\0" * 160)
 
     monkeypatch.setattr(transcribe_mod.subprocess, "run", fake_run)
 
