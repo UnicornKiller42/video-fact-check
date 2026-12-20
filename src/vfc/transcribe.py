@@ -151,7 +151,7 @@ def warn_if_old_yt_dlp() -> None:
     """Warn once on stderr when the yt-dlp on PATH is older than the minimum.
 
     The run goes on either way; a version that can't be read, or a
-    yt-dlp that doesn't answer within a few seconds, is ignored.
+    yt-dlp that doesn't answer within 15 seconds, is ignored.
     """
     global _yt_dlp_checked
     if _yt_dlp_checked:

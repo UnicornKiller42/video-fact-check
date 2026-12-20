@@ -24,7 +24,7 @@ vfc "https://www.youtube.com/watch?v=VIDEO_ID" -o report
 vfc path/to/clip.mp4 --max-claims 5 --model gpt-6-luna
 ```
 
-Outputs `report/report.html`, `report/report.md`, and `report/report.json`. When the run finishes, vfc prints how many claims it checked with the count for each verdict, for example `Checked 4 claims: 1 supported, 1 contradicted, 0 misleading, 2 unverifiable.`, and the path of the HTML report.
+Outputs `report/report.html`, `report/report.md`, and `report/report.json`. When the run finishes, vfc prints how many claims it checked with the count for each verdict, for example `Checked 4 claims: 1 supported, 1 contradicted, 0 misleading, 2 unverifiable.`, or `No checkable claims found.` when there were none, and the path of the HTML report.
 
 | Option | Default |
 | --- | --- |

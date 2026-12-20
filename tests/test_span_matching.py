@@ -52,3 +52,13 @@ def test_span_in_text_matches_whole_words_only():
 def test_span_bounds_treats_curly_and_straight_apostrophes_alike():
     words = TRANSCRIPT["words"]
     assert span_bounds(words, "didn't cost") == (10.0, 11.5)
+
+
+def test_sign_currency_and_percent_stay_part_of_a_figure():
+    text = "It fell to -5 degrees and cost $5 or 5% more, said 7."
+    assert span_in_text("fell to -5 degrees", text)
+    assert span_in_text("cost $5 or 5% more", text)
+    assert span_in_text("more said 7", text)
+    assert not span_in_text("fell to 5 degrees", text)
+    assert not span_in_text("cost 5 or", text)
+    assert not span_in_text("or 5 more", text)

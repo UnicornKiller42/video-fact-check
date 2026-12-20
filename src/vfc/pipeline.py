@@ -285,8 +285,16 @@ def run(
         print("Dry run. Estimated calls if nothing else is cached:")
         for name, count in calls.items():
             print(f"  {name}: {count}")
+        shown_model = model_name
+        if shown_model is None:
+            # Name the model a real run would pick, so a set key is not
+            # reported as missing.
+            try:
+                shown_model = default_model(resolve_provider(None))
+            except SystemExit:
+                shown_model = "(needs OPENAI_API_KEY or ANTHROPIC_API_KEY)"
         print(f"  search backend: {backend_name}")
-        print(f"  claim model: {model_name or '(needs OPENAI_API_KEY or ANTHROPIC_API_KEY)'}")
+        print(f"  claim model: {shown_model}")
         return {"dry_run": True, "estimates": calls}
 
     # Pick the search backend before the slow download and transcription,

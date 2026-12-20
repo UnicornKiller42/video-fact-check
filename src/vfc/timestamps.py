@@ -79,12 +79,26 @@ def youtube_deep_link(url: str, start_seconds: float) -> str | None:
     return f"https://www.youtube.com/watch?v={video_id}&t={t}s"
 
 
+_FIGURE = re.compile(r"[-+$£€¥]?\d[\d.,]*\d%?|[-+$£€¥]?\d%?")
+# A comma between groups of three digits only separates thousands:
+# "1,000" is "1000". "1,5" is left alone.
+_GROUPED = re.compile(r"[-+$£€¥]?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?")
+
+
 def _norm(token: str) -> str:
     """Compare words without case or surrounding punctuation ("Moon." == "moon").
 
     Curly and straight apostrophes count as the same ("didn’t" == "didn't").
     """
     token = unicodedata.normalize("NFKC", token).translate(_CHAR_MAP)
+    # A sign, currency symbol or percent sign changes a figure: "-5" is not
+    # "5" and "5%" is not "5".
+    figure = _FIGURE.fullmatch(token.strip("“”‘’«»…–—\"'()[]{}<>.,;:!?"))
+    if figure:
+        value = figure.group(0)
+        if _GROUPED.fullmatch(value):
+            value = value.replace(",", "")
+        return value.casefold()
     stripped = token.strip(string.punctuation + "“”‘’«»…–—")
     return (stripped or token).casefold()
 
