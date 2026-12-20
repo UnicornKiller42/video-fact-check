@@ -26,6 +26,29 @@ VERDICT_COLORS = {
 }
 
 
+NO_SOURCE_NOTE = "No verified source quote."
+
+
+def verdict_counts(report: dict[str, Any]) -> dict[str, int]:
+    """How many claims got each verdict; an unknown label counts as unverifiable."""
+    counts = dict.fromkeys(VERDICT_COLORS, 0)
+    for claim in report.get("claims") or []:
+        verdict = str(claim.get("verdict") or "unverifiable")
+        counts[verdict if verdict in counts else "unverifiable"] += 1
+    return counts
+
+
+def summary_line(report: dict[str, Any]) -> str:
+    """One line for the terminal: "Checked 3 claims: 1 supported, ..."."""
+    counts = verdict_counts(report)
+    total = sum(counts.values())
+    if not total:
+        return "No checkable claims found."
+    noun = "claim" if total == 1 else "claims"
+    parts = ", ".join(f"{count} {verdict}" for verdict, count in counts.items())
+    return f"Checked {total} {noun}: {parts}."
+
+
 def render_json(report: dict[str, Any]) -> dict[str, Any]:
     data = json.loads(json.dumps(report))
     data["disclaimer"] = DISCLAIMER
@@ -213,6 +236,10 @@ def render_markdown(report: dict[str, Any]) -> str:
                 if item.get("quote"):
                     lines.extend(_md_blockquote(item["quote"]))
             lines.append("")
+        else:
+            # Same note as the HTML report, so an empty claim is not silent.
+            lines.append(_md_line(NO_SOURCE_NOTE))
+            lines.append("")
     lines.append(
         "Verdicts are model judgments over retrieved pages. "
         "A missing source means the claim could not be checked, not that it is false."
@@ -245,7 +272,7 @@ def render_html(report: dict[str, Any]) -> str:
             else:
                 link = f"{title} ({html.escape(url)})" if item.get("title") else title
             quotes.append(f"<blockquote><p>{quote}</p><p>{link}</p></blockquote>")
-        quote_html = "".join(quotes) or "<p class='empty'>No verified source quote.</p>"
+        quote_html = "".join(quotes) or f"<p class='empty'>{html.escape(NO_SOURCE_NOTE)}</p>"
         rows.append(
             f"""
             <article class="claim verdict-{html.escape(verdict)}">

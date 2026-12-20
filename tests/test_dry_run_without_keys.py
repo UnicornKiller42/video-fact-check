@@ -35,8 +35,10 @@ def test_dry_run_without_any_key_prints_the_whole_estimate(monkeypatch, tmp_path
 
 
 def test_dry_run_names_the_missing_key_of_a_chosen_backend(tmp_path, capsys):
+    clip = tmp_path / "clip.mp4"
+    clip.write_text("x")
     cli.main(
-        ["clip.mp4", "--dry-run", "--search", "brave", "--cache", str(tmp_path / "c")]
+        [str(clip), "--dry-run", "--search", "brave", "--cache", str(tmp_path / "c")]
     )
     assert "search backend: (not available: BRAVE_API_KEY is not set.)" in capsys.readouterr().out
 

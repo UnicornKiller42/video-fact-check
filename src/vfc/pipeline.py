@@ -241,6 +241,9 @@ def run(
         # Only a local file's length is probed. Looking up a URL's length
         # would need the network, so its count stays a rate.
         audio_seconds = None
+        if not cached_transcript and not normalize_url(source) and not Path(source).exists():
+            # The same message a real run gives, instead of estimates for nothing.
+            raise SystemExit(f"file not found: {source}")
         if use_api and not cached_transcript and not normalize_url(source):
             audio_seconds = media_duration(Path(source))
         calls = estimate_calls(

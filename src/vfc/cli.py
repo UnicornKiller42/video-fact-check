@@ -9,6 +9,7 @@ from vfc import __version__
 from vfc.claims import ClaimsParseError
 from vfc.errors import ServiceError
 from vfc.pipeline import run
+from vfc.report import summary_line
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -60,10 +61,11 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     if args.max_claims < 1:
         raise SystemExit("--max-claims must be at least 1")
+    out_dir = Path(args.output)
     try:
-        run(
+        report = run(
             args.input,
-            out_dir=Path(args.output),
+            out_dir=out_dir,
             cache_dir=Path(args.cache),
             model=args.model,
             provider=args.provider,
@@ -77,6 +79,11 @@ def main(argv: list[str] | None = None) -> None:
         ) from None
     except ServiceError as exc:
         raise SystemExit(str(exc)) from None
+    if args.dry_run:
+        return
+    # Say what was found and where, so a finished run is not silent.
+    print(summary_line(report))
+    print(f"Report: {out_dir / 'report.html'} (also report.md and report.json)")
 
 
 if __name__ == "__main__":
