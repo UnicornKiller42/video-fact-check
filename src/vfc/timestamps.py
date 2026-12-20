@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import re
 import string
+import unicodedata
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+
+from vfc.quotes import _CHAR_MAP
 
 # YouTube IDs use only letters, digits, "-" and "_". Anything else is not an
 # ID, and would break out of the deep link written into the reports.
@@ -77,13 +80,31 @@ def youtube_deep_link(url: str, start_seconds: float) -> str | None:
 
 
 def _norm(token: str) -> str:
-    """Compare words without case or surrounding punctuation ("Moon." == "moon")."""
+    """Compare words without case or surrounding punctuation ("Moon." == "moon").
+
+    Curly and straight apostrophes count as the same ("didn’t" == "didn't").
+    """
+    token = unicodedata.normalize("NFKC", token).translate(_CHAR_MAP)
     stripped = token.strip(string.punctuation + "“”‘’«»…–—")
     return (stripped or token).casefold()
 
 
 def _tokens(text: str) -> list[str]:
     return [_norm(token) for token in text.split()]
+
+
+def span_in_text(span: str, text: str) -> bool:
+    """True when the span's words occur in a row in the text.
+
+    Case, punctuation around words and curly quotes are ignored, the same
+    way span_bounds compares words, so "nasa landed" matches "NASA landed,".
+    """
+    target = _tokens(span)
+    if not target:
+        return False
+    tokens = _tokens(text)
+    n = len(target)
+    return any(tokens[i : i + n] == target for i in range(len(tokens) - n + 1))
 
 
 def span_bounds(

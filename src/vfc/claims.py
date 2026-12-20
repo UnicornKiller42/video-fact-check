@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from vfc.quotes import fold_whitespace
-from vfc.timestamps import span_bounds
+from vfc.timestamps import span_bounds, span_in_text
 
 
 @dataclass
@@ -110,7 +110,9 @@ def parse_claims(
         text = str(item.get("text") or "").strip()
         if not span or not text:
             continue
-        if fold_whitespace(span) not in full:
+        # The model often changes case or drops a comma when it copies the
+        # span. Those words are still in the video, so the claim is kept.
+        if fold_whitespace(span) not in full and not span_in_text(span, full):
             continue
         start = parse_time(item.get("start"))
         end = parse_time(item.get("end"))
