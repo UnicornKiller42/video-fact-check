@@ -15,6 +15,7 @@ from vfc.llm import complete, default_model, resolve_provider
 from vfc.quotes import filter_quotes
 from vfc.report import render_html, render_json, render_markdown
 from vfc.search import fetch_page, is_fetchable_url, resolve_search, search
+from vfc.search import normalize_url as page_key
 from vfc.timestamps import youtube_video_id
 from vfc.transcribe import (
     CHUNK_OVERLAP_SECONDS,
@@ -209,6 +210,29 @@ def judge_claim(
     }
 
 
+def match_evidence_urls(evidence: list[dict], pages: dict[str, str]) -> list[dict]:
+    """Point each quote at the fetched page its URL names.
+
+    The model often copies a passage URL with a trailing slash added or
+    dropped, a #fragment, http for https, a utm_* parameter, or another
+    case in the scheme or host. That is
+    still the same page, so the quote is checked against it (and the report
+    links the URL that was fetched) instead of being thrown out.
+    """
+    by_key: dict[str, str] = {}
+    for url in pages:
+        by_key.setdefault(page_key(url), url)
+    matched = []
+    for item in evidence:
+        url = item.get("url")
+        if isinstance(url, str) and url not in pages:
+            fetched = by_key.get(page_key(url))
+            if fetched is not None:
+                item = {**item, "url": fetched}
+        matched.append(item)
+    return matched
+
+
 def run(
     source: str,
     *,
@@ -304,6 +328,7 @@ def run(
             cache.set("search", search_key, hits)
         passages = []
         pages: dict[str, str] = {}
+        titles: dict[str, str] = {}
         for hit in (hits or [])[:3]:
             url = hit.get("url") or ""
             if not is_fetchable_url(url):
@@ -317,6 +342,7 @@ def run(
                 else:
                     cache.set("page", url, page)
             pages[url] = page or ""
+            titles[url] = " ".join(str(hit.get("title") or "").split())
             passages.append(
                 {
                     "url": url,
@@ -325,7 +351,12 @@ def run(
                 }
             )
         verdict = judge_claim(provider_name, model_name, claim.text, passages, cache)
-        verified = filter_quotes(verdict["evidence"], pages)
+        verified = [
+            # The title is the search result's, not the model's: the model
+            # could put a trusted name on any page. Other keys it adds are dropped.
+            {"url": item["url"], "title": titles.get(item["url"], ""), "quote": item["quote"]}
+            for item in filter_quotes(match_evidence_urls(verdict["evidence"], pages), pages)
+        ]
         reasoning = verdict["reasoning"]
         label = verdict["verdict"]
         confidence = verdict["confidence"]
