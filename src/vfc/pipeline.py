@@ -97,6 +97,75 @@ def estimate_calls(
     }
 
 
+TIME_MARK_SECONDS = 30
+TIME_MARK_WORDS = 6
+
+
+def time_marks(words: Any) -> list[list]:
+    """[start, "first few words"] about every 30 seconds of the transcript.
+
+    Every word with its times makes the claim request about 2 MB for a
+    three-hour video, over the model's context limit. The exact times are
+    found in code from the words, so for a long video the model only needs
+    a rough position.
+    """
+    marks: list[list] = []
+    if not isinstance(words, list):
+        return marks
+    next_at: float | None = None
+    for index, word in enumerate(words):
+        if not isinstance(word, dict):
+            continue
+        try:
+            start = float(word.get("start"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(start) or (next_at is not None and start < next_at):
+            continue
+        following = words[index : index + TIME_MARK_WORDS]
+        text = " ".join(
+            str(item.get("word") or "").strip() for item in following if isinstance(item, dict)
+        ).strip()
+        if text:
+            marks.append([round(start, 1), text])
+            next_at = start + TIME_MARK_SECONDS
+    return marks
+
+
+# Largest word-level claim request, in characters. Timed-word JSON runs at
+# about 3 characters a token, so this is roughly 150k tokens: room in a
+# 200k-token context for the system prompt and the reply (up to 16k tokens,
+# see llm._ANTHROPIC_MAX_TOKENS). That is about an hour of speech; a
+# three-hour video comes to about 2 MB.
+WORDS_PAYLOAD_LIMIT = 450_000
+
+TIME_MARKS_NOTE = (
+    "Each time mark is [seconds, the words said from then on]. "
+    "Estimate start and end in seconds from the nearest marks."
+)
+
+
+def claim_request(transcript: dict, max_claims: int) -> str:
+    """The claim-extraction request: the text with every timed word, or,
+    when that would be over WORDS_PAYLOAD_LIMIT, the text with time_marks."""
+    text = transcript.get("text")
+    request = json.dumps(
+        {"transcript": text, "words": transcript.get("words"), "max_claims": max_claims}
+    )
+    if len(request) <= WORDS_PAYLOAD_LIMIT:
+        return request
+    return json.dumps(
+        {
+            "transcript": text,
+            "time_marks": time_marks(transcript.get("words")),
+            # CLAIM_SYSTEM stays the same for both requests, so the long
+            # one says here how to read its marks.
+            "time_marks_note": TIME_MARKS_NOTE,
+            "max_claims": max_claims,
+        }
+    )
+
+
 def _extract_json_object(raw: str) -> dict:
     text = (raw or "").strip()
     fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
@@ -315,16 +384,11 @@ def run(
         provider_name,
         model_name,
         CLAIM_SYSTEM,
-        json.dumps(
-            {
-                "transcript": transcript.get("text"),
-                "words": transcript.get("words"),
-                "max_claims": max_claims,
-            }
-        ),
+        claim_request(transcript, max_claims),
         check=lambda raw: _require_claims(raw, transcript, max_claims),
     )
-    claims = parse_claims(raw_claims, transcript, max_claims=max_claims)
+    skipped: list[dict] = []
+    claims = parse_claims(raw_claims, transcript, max_claims=max_claims, skipped=skipped)
     judged: list[dict] = []
     for claim in claims:
         query = claim.text
@@ -391,6 +455,8 @@ def run(
         "model": model_name,
         "provider": provider_name,
         "claims": judged,
+        # Claims the model listed that were left out, each with its reason.
+        "skipped_claims": skipped,
     }
     write_report(report, out_dir)
     return report

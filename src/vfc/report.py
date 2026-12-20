@@ -38,15 +38,61 @@ def verdict_counts(report: dict[str, Any]) -> dict[str, int]:
     return counts
 
 
+# What each skip reason from parse_claims means, in the order they are shown.
+SKIP_REASONS = {
+    "quote_not_found": "the quoted words are not in the transcript",
+    "no_quote": "the model gave no quote from the transcript",
+    "no_time": "no time in the video was found for the quoted words",
+    "no_text": "the model gave a quote but no claim",
+}
+# Older report.json files list skipped claims as plain text, all for this reason.
+_DEFAULT_SKIP_REASON = "quote_not_found"
+
+
+def skipped_groups(report: dict[str, Any]) -> list[tuple[str, list[str]]]:
+    """Skipped claims grouped by why they were left out: [(reason text, [claim text])].
+
+    Entries may be plain strings (older reports) or {"text", "reason"} dicts.
+    """
+    skipped = report.get("skipped_claims")
+    if not isinstance(skipped, list):
+        return []
+    groups: dict[str, list[str]] = {}
+    for entry in skipped:
+        if isinstance(entry, dict):
+            text = str(entry.get("text") or "")
+            reason = str(entry.get("reason") or _DEFAULT_SKIP_REASON)
+        else:
+            text, reason = str(entry), _DEFAULT_SKIP_REASON
+        groups.setdefault(reason, []).append(text)
+    order = list(SKIP_REASONS)
+    ranked = sorted(groups, key=lambda r: order.index(r) if r in order else len(order))
+    return [(SKIP_REASONS.get(reason, reason.replace("_", " ")), groups[reason]) for reason in ranked]
+
+
+def skipped_note(report: dict[str, Any]) -> str:
+    """Say how many listed claims were left out and why, or "" when none were."""
+    groups = skipped_groups(report)
+    count = sum(len(texts) for _, texts in groups)
+    if not count:
+        return ""
+    noun = "claim was" if count == 1 else "claims were"
+    if len(groups) == 1:
+        return f"{count} {noun} left out: {groups[0][0]}."
+    reasons = "; ".join(f"{len(texts)} because {reason}" for reason, texts in groups)
+    return f"{count} {noun} left out: {reasons}."
+
+
 def summary_line(report: dict[str, Any]) -> str:
     """One line for the terminal: "Checked 3 claims: 1 supported, ..."."""
     counts = verdict_counts(report)
     total = sum(counts.values())
+    note = skipped_note(report)
     if not total:
-        return "No checkable claims found."
+        return " ".join(filter(None, ["No checkable claims found.", note]))
     noun = "claim" if total == 1 else "claims"
     parts = ", ".join(f"{count} {verdict}" for verdict, count in counts.items())
-    return f"Checked {total} {noun}: {parts}."
+    return " ".join(filter(None, [f"Checked {total} {noun}: {parts}.", note]))
 
 
 def render_json(report: dict[str, Any]) -> dict[str, Any]:
@@ -80,7 +126,11 @@ def _stamp_link(report: dict[str, Any], start: float, label: str) -> tuple[str, 
 
 
 def _md_code(text: str) -> str:
-    """Inline code span that survives backticks in the text."""
+    """Inline code span that survives backticks in the text. Line breaks become
+    spaces, as Markdown shows them anyway: a blank line or a "#" line would end
+    the span and let the rest render as headings, tables or raw HTML. Other
+    spaces stay, so a path with two spaces in a row can still be copied."""
+    text = re.sub(r"\s*[\r\n]\s*", " ", text)
     if "`" not in text:
         return f"`{text}`"
     longest = max(len(run) for run in re.findall(r"`+", text))
@@ -222,6 +272,18 @@ def _md_source(item: dict[str, Any]) -> str:
 
 def render_markdown(report: dict[str, Any]) -> str:
     lines = ["# Fact-check report", "", DISCLAIMER, "", f"Input: {_md_code(str(report.get('input', '')))}", ""]
+    note = skipped_note(report)
+    if note:
+        lines.append(_md_line(note))
+        lines.append("")
+        groups = skipped_groups(report)
+        for reason, texts in groups:
+            if len(groups) > 1:
+                lines.append(_md_line(f"Left out because {reason}:"))
+                lines.append("")
+            for text in texts:
+                lines.append(f"- {_md_quote_line(' '.join(text.split()))}")
+            lines.append("")
     claims = report.get("claims") or []
     if not claims:
         lines.append("No checkable claims.")
@@ -308,6 +370,16 @@ def render_html(report: dict[str, Any]) -> str:
             """
         )
     body = "\n".join(rows) or "<p>No checkable claims.</p>"
+    note = skipped_note(report)
+    if note:
+        groups = skipped_groups(report)
+        lists = ""
+        for reason, texts in groups:
+            if len(groups) > 1:
+                lists += f"<p class='empty'>{html.escape(f'Left out because {reason}:')}</p>"
+            items = "".join(f"<li>{html.escape(text)}</li>" for text in texts)
+            lists += f"<ul class='empty'>{items}</ul>"
+        body = f"<p class='empty'>{html.escape(note)}</p>{lists}\n" + body
     title = html.escape(str(report.get("input") or "Fact-check"))
     return f"""<!DOCTYPE html>
 <html lang="en">

@@ -90,9 +90,25 @@ def transcript_text(transcript: dict) -> str:
     return " ".join(str(word.get("word", "")) for word in transcript.get("words") or [])
 
 
+# Why parse_claims left a claim out; stored as "reason" in skipped_claims.
+SKIP_QUOTE_NOT_FOUND = "quote_not_found"
+SKIP_NO_QUOTE = "no_quote"
+SKIP_NO_TIME = "no_time"
+SKIP_NO_TEXT = "no_text"
+
+
 def parse_claims(
-    raw: str, transcript: dict, max_claims: int | None = None
+    raw: str,
+    transcript: dict,
+    max_claims: int | None = None,
+    skipped: list[dict] | None = None,
 ) -> list[Claim]:
+    """Claims from the model's reply that are found in the transcript.
+
+    A factual claim that is left out is added to skipped (when given) as
+    {"text": ..., "reason": ...}, with one of the SKIP_* reasons, so the
+    report can say which claims were left out and why.
+    """
     data = _extract_json(raw)
     items = data.get("claims") or []
     if not isinstance(items, list):
@@ -109,10 +125,15 @@ def parse_claims(
         span = str(item.get("transcript_span") or "").strip()
         text = str(item.get("text") or "").strip()
         if not span or not text:
+            if skipped is not None and (text or span):
+                reason = SKIP_NO_QUOTE if not span else SKIP_NO_TEXT
+                skipped.append({"text": text or span, "reason": reason})
             continue
         # The model often changes case or drops a comma when it copies the
         # span. Those words are still in the video, so the claim is kept.
         if fold_whitespace(span) not in full and not span_in_text(span, full):
+            if skipped is not None:
+                skipped.append({"text": text, "reason": SKIP_QUOTE_NOT_FOUND})
             continue
         start = parse_time(item.get("start"))
         end = parse_time(item.get("end"))
@@ -120,6 +141,8 @@ def parse_claims(
         if bounds is not None:
             start, end = bounds
         if start is None or end is None:
+            if skipped is not None:
+                skipped.append({"text": text, "reason": SKIP_NO_TIME})
             continue
         claims.append(
             Claim(
