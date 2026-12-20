@@ -200,6 +200,26 @@ def _md_blockquote(text: str, indent: str = "  ") -> list[str]:
     ]
 
 
+def _source_title(item: dict[str, Any]) -> str:
+    """The page title on one line, or "" when there is none or it only repeats the URL."""
+    title = " ".join(str(item.get("title") or "").split())
+    return "" if title == str(item.get("url") or "").strip() else title
+
+
+def _md_source(item: dict[str, Any]) -> str:
+    """Source line: the page title as link text, or the bare URL without one.
+
+    Every Markdown character in the title is escaped, links included: a link
+    inside link text is not allowed. The <...> destination keeps URLs with
+    parentheses or spaces inside the link.
+    """
+    url = str(item.get("url") or "")
+    title = _MD_SPECIAL.sub(r"\\\1", _source_title(item))
+    if _is_web_url(url):
+        return f"[{title}]({_md_autolink(url)})" if title else _md_autolink(url)
+    return f"{title} ({_md_code(url)})" if title else _md_code(url)
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     lines = ["# Fact-check report", "", DISCLAIMER, "", f"Input: {_md_code(str(report.get('input', '')))}", ""]
     claims = report.get("claims") or []
@@ -231,8 +251,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append("Sources:")
             lines.append("")
             for item in evidence:
-                url = str(item.get("url") or "")
-                lines.append(f"- {_md_autolink(url) if _is_web_url(url) else _md_code(url)}")
+                lines.append(f"- {_md_source(item)}")
                 if item.get("quote"):
                     lines.extend(_md_blockquote(item["quote"]))
             lines.append("")
@@ -266,11 +285,11 @@ def render_html(report: dict[str, Any]) -> str:
         for item in claim.get("evidence") or []:
             url = str(item.get("url") or "")
             quote = html.escape(str(item.get("quote") or ""))
-            title = html.escape(str(item.get("title") or url))
+            title = html.escape(_source_title(item))
             if _is_web_url(url):
-                link = f'<a href="{html.escape(url)}">{title}</a>'
+                link = f'<a href="{html.escape(url)}">{title or html.escape(url)}</a>'
             else:
-                link = f"{title} ({html.escape(url)})" if item.get("title") else title
+                link = f"{title} ({html.escape(url)})" if title else html.escape(url)
             quotes.append(f"<blockquote><p>{quote}</p><p>{link}</p></blockquote>")
         quote_html = "".join(quotes) or f"<p class='empty'>{html.escape(NO_SOURCE_NOTE)}</p>"
         rows.append(
