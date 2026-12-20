@@ -13,6 +13,12 @@ __all__ = ["ServiceError", "complete", "default_model", "resolve_provider"]
 
 _SERVICE_NAMES = {"openai": "OpenAI API", "anthropic": "Anthropic API"}
 
+# Under the ~16K cap advised for non-streaming requests; thinking shares it.
+_ANTHROPIC_MAX_TOKENS = 16000
+
+# Claude Haiku 4.5 is still served but rejects output_config effort with a 400.
+_ANTHROPIC_NO_EFFORT = ("claude-haiku-4-5",)
+
 
 def resolve_provider(explicit: str | None) -> str:
     if explicit:
@@ -31,8 +37,23 @@ def resolve_provider(explicit: str | None) -> str:
 
 def default_model(provider: str) -> str:
     if provider == "anthropic":
-        return "claude-3-5-haiku-latest"
-    return "gpt-4o-mini"
+        return "claude-haiku-5-5"
+    # gpt-4o-mini shuts down on 14 January 2027; OpenAI names gpt-6-luna as
+    # its replacement.
+    return "gpt-6-luna"
+
+
+def _openai_sampling(model: str) -> dict[str, Any]:
+    """Temperature 0 for GPT-4-era chat models, low reasoning effort otherwise.
+
+    gpt-6-luna and other reasoning models think by default (effort medium) and
+    refuse temperature unless reasoning is turned off, so they get no temperature.
+    Low effort keeps the simple extraction and verdict calls cheap and quick.
+    """
+    base = model[3:] if model.startswith("ft:") else model
+    if base.startswith(("gpt-4", "gpt-3.5")):
+        return {"temperature": 0}
+    return {"reasoning_effort": "low"}
 
 
 def complete(provider: str, model: str, system: str, user: str) -> str:
@@ -63,7 +84,7 @@ def _openai(model: str, system: str, user: str) -> str:
         "https://api.openai.com/v1/chat/completions",
         {
             "model": model,
-            "temperature": 0,
+            **_openai_sampling(model),
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
@@ -94,8 +115,17 @@ def _anthropic(model: str, system: str, user: str) -> str:
         "https://api.anthropic.com/v1/messages",
         {
             "model": model,
-            "max_tokens": 4096,
-            "temperature": 0,
+            # Claude Haiku 5.5 thinks by default and thinking counts toward
+            # max_tokens, so leave room for it plus a long claim list.
+            "max_tokens": _ANTHROPIC_MAX_TOKENS,
+            # Extraction and verdicts are simple tasks: low effort means less
+            # (often no) thinking, which is cheaper and leaves room for the answer.
+            **(
+                {}
+                if model.startswith(_ANTHROPIC_NO_EFFORT)
+                else {"output_config": {"effort": "low"}}
+            ),
+            # No temperature: Claude Haiku 5.5 rejects a non-default value with a 400.
             "system": system,
             "messages": [{"role": "user", "content": user}],
         },
@@ -105,6 +135,14 @@ def _anthropic(model: str, system: str, user: str) -> str:
             "Content-Type": "application/json",
         },
     )
+    if isinstance(body, dict) and body.get("stop_reason") == "max_tokens":
+        # The reply was cut off; parsing half a JSON list would drop claims silently.
+        raise ServiceError(
+            f"The Anthropic API reply was cut off at {_ANTHROPIC_MAX_TOKENS} tokens "
+            "(stop_reason max_tokens), so it was not used. Try a shorter video."
+        )
+    # Only text parts are the answer: thinking (or other) parts come first on
+    # models that think, so never read content[0] as the reply.
     # A text part may carry null text, and an error body has no content list.
     # Return "" (or the readable parts) so the parsers report it, as _openai does.
     parts = body.get("content") if isinstance(body, dict) else None

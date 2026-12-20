@@ -21,7 +21,7 @@ pip install '.[local]'
 
 vfc "https://www.youtube.com/watch?v=VIDEO_ID" -o report
 # or a local file
-vfc path/to/clip.mp4 --max-claims 5 --model gpt-4o-mini
+vfc path/to/clip.mp4 --max-claims 5 --model gpt-6-luna
 ```
 
 Outputs `report/report.html`, `report/report.md`, and `report/report.json`.
@@ -32,7 +32,7 @@ Outputs `report/report.html`, `report/report.md`, and `report/report.json`.
 | `--max-claims` | 8 |
 | `--search tavily\|brave\|duckduckgo` | Tavily if `TAVILY_API_KEY` is set, else Brave |
 | `--provider openai\|anthropic` | OpenAI if `OPENAI_API_KEY` is set, else Anthropic |
-| `--model` | `gpt-4o-mini` for OpenAI, `claude-3-5-haiku-latest` for Anthropic |
+| `--model` | `gpt-6-luna` for OpenAI, `claude-haiku-5-5` for Anthropic |
 | `--cache` | `.vfc-cache` |
 
 A local file can have any name, spaces and colons included (`talk: part 1.mp4`); vfc hands it to ffmpeg as a plain file, not as a protocol such as `http:`. A `.wav` file is used as it is, unless its name holds a colon: then vfc first copies it through ffmpeg, because the local Whisper model would read the name as a protocol.
