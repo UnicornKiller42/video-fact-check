@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Erik Eicke" }]
-dependencies = ["yt-dlp>=2024.1.1"]
+dependencies = ["yt-dlp>=2026.7.4"]
 
 [project.optional-dependencies]
 local = ["faster-whisper>=1.0.3"]

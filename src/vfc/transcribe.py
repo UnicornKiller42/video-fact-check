@@ -7,6 +7,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unicodedata
 import uuid
@@ -19,6 +20,12 @@ from vfc.errors import NETWORK_ERRORS, ServiceError, service_error
 from vfc.timestamps import _norm
 
 WHISPER_SERVICE = "OpenAI Whisper API"
+
+# Oldest yt-dlp without a published advisory; keep in step with pyproject.toml.
+YT_DLP_MIN_VERSION = "2026.07.04"
+_YT_DLP_VERSION = re.compile(r"(\d{4})\.(\d{1,2})\.(\d{1,2})")
+_YT_DLP_VERSION_TIMEOUT = 15  # seconds; a hung yt-dlp must not stall the run
+_yt_dlp_checked = False
 
 
 _SCHEME = re.compile(r"^(https?)://", re.IGNORECASE)
@@ -129,8 +136,54 @@ def extract_audio(source: Path, dest: Path) -> None:
     run_tool(cmd)
 
 
+def yt_dlp_version(text: str) -> tuple[int, int, int] | None:
+    """Release date in a yt-dlp --version line, or None if it can't be read.
+
+    Accepts "2026.07.04", "2026.7.4" and nightlies like "2026.07.04.123456".
+    """
+    match = _YT_DLP_VERSION.search(text)
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+def warn_if_old_yt_dlp() -> None:
+    """Warn once on stderr when the yt-dlp on PATH is older than the minimum.
+
+    The run goes on either way; a version that can't be read, or a
+    yt-dlp that doesn't answer within a few seconds, is ignored.
+    """
+    global _yt_dlp_checked
+    if _yt_dlp_checked:
+        return
+    _yt_dlp_checked = True
+    try:
+        result = subprocess.run(
+            ["yt-dlp", "--version"],
+            check=True,
+            capture_output=True,
+            timeout=_YT_DLP_VERSION_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError):  # includes TimeoutExpired
+        return
+    stdout = getattr(result, "stdout", None) or b""
+    if isinstance(stdout, bytes):
+        stdout = stdout.decode("utf-8", errors="replace")
+    found = yt_dlp_version(stdout)
+    minimum = yt_dlp_version(YT_DLP_MIN_VERSION)
+    if found is None or minimum is None or found >= minimum:
+        return
+    shown = "{:04d}.{:02d}.{:02d}".format(*found)
+    print(
+        f"warning: yt-dlp {shown} is older than {YT_DLP_MIN_VERSION}, "
+        "which fixes known security advisories. Upgrade with: pip install -U yt-dlp",
+        file=sys.stderr,
+    )
+
+
 def download_audio(url: str, dest_dir: Path) -> Path:
     dest_dir.mkdir(parents=True, exist_ok=True)
+    warn_if_old_yt_dlp()
     template = str(dest_dir / "audio.%(ext)s")
     cmd = [
         "yt-dlp",
