@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import vfc.cli as cli
+import vfc.errors as errors
 import vfc.pipeline as pipeline
 import vfc.transcribe as transcribe_mod
 from vfc.errors import ServiceError
@@ -133,11 +134,15 @@ def test_cli_reports_whisper_failure_in_one_line_and_caches_nothing(
 
     monkeypatch.setattr(transcribe_mod.urllib.request, "urlopen", fail)
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
+    # The 429 is asked again after 1 and 2 seconds; the test need not wait.
+    waits = []
+    monkeypatch.setattr(errors.time, "sleep", waits.append)
     cache = tmp_path / "cache"
     with pytest.raises(SystemExit) as info:
         cli.main([str(_audio(tmp_path)), "-o", str(tmp_path / "out"), "--cache", str(cache)])
     assert str(info.value) == (
         "The OpenAI Whisper API request failed: HTTP 429 Too Many Requests"
     )
+    assert waits == [1.0, 2.0]
     # A failed transcription must not leave a transcript to reuse next run.
     assert not any(p.is_file() for p in cache.rglob("*"))

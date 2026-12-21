@@ -48,3 +48,25 @@ def test_dedupe_limit_counts_distinct_pages():
     ]
     kept = dedupe_results(results, limit=2)
     assert [item["title"] for item in kept] == ["a again", "b"]
+
+
+def test_query_parameter_order_does_not_matter():
+    assert normalize_url("https://example.com/a?id=7&lang=en") == normalize_url(
+        "https://example.com/a?lang=en&id=7"
+    )
+    assert normalize_url("https://example.com/a?lang=en&utm_source=x&id=7#top") == normalize_url(
+        "https://example.com/a?id=7&lang=en"
+    )
+    # Repeated names keep their order: ?tag=a&tag=b may be another list.
+    assert normalize_url("https://example.com/a?tag=a&tag=b") != normalize_url(
+        "https://example.com/a?tag=b&tag=a"
+    )
+
+
+def test_reordered_parameters_take_one_page_slot():
+    results = [
+        {"url": "https://example.com/story?id=7&lang=en", "title": "first"},
+        {"url": "https://example.com/story?lang=en&id=7&fbclid=1#comments", "title": "again"},
+        {"url": "https://example.org/other", "title": "other"},
+    ]
+    assert [item["title"] for item in dedupe_results(results, limit=2)] == ["first", "other"]

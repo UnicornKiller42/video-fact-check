@@ -212,8 +212,8 @@ def _is_tracking_param(pair: str) -> bool:
 def normalize_url(url: str) -> str:
     """Key for spotting the same page twice: http and https, scheme and host
     case, a default port, the fragment, a trailing slash and tracking
-    parameters (utm_*, fbclid, gclid, ...) do not matter; path and the
-    other query parameters do."""
+    parameters (utm_*, fbclid, gclid, ...) do not matter, nor does the order
+    of differently named parameters; path and the other query parameters do."""
     try:
         parsed = urllib.parse.urlsplit(url.strip())
     except ValueError:
@@ -230,9 +230,11 @@ def normalize_url(url: str) -> str:
     if scheme == "http":
         scheme = "https"
     path = parsed.path.rstrip("/")
-    query = "&".join(
-        pair for pair in parsed.query.split("&") if pair and not _is_tracking_param(pair)
-    )
+    pairs = [pair for pair in parsed.query.split("&") if pair and not _is_tracking_param(pair)]
+    # Sorted by name only: a stable sort keeps repeated names (?tag=a&tag=b)
+    # in their order, which a site may read as a different list.
+    pairs.sort(key=lambda pair: urllib.parse.unquote_plus(pair.split("=", 1)[0]))
+    query = "&".join(pairs)
     return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
 
 

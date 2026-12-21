@@ -79,6 +79,19 @@ def test_video_with_speech_has_no_no_speech_note(monkeypatch, tmp_path):
     calls = _setup(monkeypatch, transcript)
     report = _run(tmp_path)
     assert calls == [pipeline.CLAIM_SYSTEM]
-    assert "no_speech" not in report
+    # The key is always there, so a reader of report.json need not guess
+    # what a missing one means.
+    assert report["no_speech"] is False
+    assert json.loads((tmp_path / "out" / "report.json").read_text())["no_speech"] is False
     assert "No speech" not in render_markdown(report)
     assert "No speech" not in render_html(report)
+
+
+def test_sample_report_has_the_keys_a_run_writes(monkeypatch, tmp_path):
+    """examples/sample/report.json, linked from README.md, shows every key."""
+    transcript = {"text": "Hello there.", "words": [{"word": "Hello", "start": 0, "end": 1}]}
+    _setup(monkeypatch, transcript)
+    _run(tmp_path)
+    written = json.loads((tmp_path / "out" / "report.json").read_text())
+    sample = Path(__file__).resolve().parent.parent / "examples" / "sample" / "report.json"
+    assert list(json.loads(sample.read_text())) == list(written)

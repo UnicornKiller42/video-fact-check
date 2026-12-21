@@ -505,14 +505,17 @@ def run(
             if not is_fetchable_url(url):
                 continue
             page = cache.get("page", url)
-            if page is None:
+            # A page without text is often a block page or a passing error,
+            # so it is fetched again instead of read from the cache. Older
+            # runs did cache such pages, so a blank entry counts as missing.
+            if not isinstance(page, str) or not page.strip():
                 try:
                     page = fetch_page(url)
                 except Exception:
                     continue
+                if not isinstance(page, str) or not page.strip():
+                    continue
                 cache.set("page", url, page)
-            if not isinstance(page, str) or not page.strip():
-                continue
             pages[url] = page
             titles[url] = " ".join(_verdict_text(hit.get("title")).split())
             passages.append(
@@ -567,9 +570,9 @@ def run(
         "claims": judged,
         # Claims the model listed that were left out, each with its reason.
         "skipped_claims": skipped,
+        # Always written, so readers of report.json see false, not a missing key.
+        "no_speech": no_speech,
     }
-    if no_speech:
-        report["no_speech"] = True
     write_report(report, out_dir)
     return report
 

@@ -36,6 +36,9 @@ REPORT = {
                           "quote": "The Apollo program cost about 25.4 billion dollars"}],
         },
     ],
+    # The same keys a real run writes: nothing was left out, and there was speech.
+    "skipped_claims": [],
+    "no_speech": False,
 }
 
 page = (HERE / "fixture" / "page.txt").read_text()
