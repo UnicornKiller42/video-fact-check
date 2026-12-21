@@ -85,7 +85,7 @@ def complete(provider: str, model: str, system: str, user: str) -> str:
     try:
         return with_retries(lambda: call(model, system, user))
     except NETWORK_ERRORS as exc:
-        raise service_error(_SERVICE_NAMES[provider], exc) from exc
+        raise service_error(_SERVICE_NAMES[provider], exc, _KEY_NAMES[provider]) from exc
 
 
 def _post(url: str, payload: dict, headers: dict[str, str]) -> dict[str, Any]:

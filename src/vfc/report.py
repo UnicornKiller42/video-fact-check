@@ -28,6 +28,16 @@ VERDICT_COLORS = {
 
 
 NO_SOURCE_NOTE = "No verified source quote."
+# The closing note of report.md and report.html, one sentence per line.
+# A claim without a verified quote is still searched and judged; the
+# pipeline marks it unverifiable, so the note says that rather than that
+# the claim could not be checked.
+FOOTER_LINES = (
+    "Verdicts are model judgments over pages retrieved at run time.",
+    "Quotes are kept only when they appear in the fetched page text.",
+    "A claim with no verified source quote is marked unverifiable.",
+    "Unverifiable means the tool did not confirm or refute the claim, not that it is false.",
+)
 NO_SPEECH_NOTE = "No speech found in the audio, so no claims were checked."
 
 
@@ -340,10 +350,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             # Same note as the HTML report, so an empty claim is not silent.
             lines.append(_md_line(NO_SOURCE_NOTE))
             lines.append("")
-    lines.append(
-        "Verdicts are model judgments over retrieved pages. "
-        "A missing source means the claim could not be checked, not that it is false."
-    )
+    lines.append(" ".join(FOOTER_LINES))
     lines.append("")
     return "\n".join(lines)
 
@@ -410,6 +417,7 @@ def render_html(report: dict[str, Any]) -> str:
             lists += f"<ul class='empty'>{items}</ul>"
         body = f"<p class='empty'>{_h(note)}</p>{lists}\n" + body
     title = _h(report.get("input") or "Fact-check")
+    footer = "\n".join(html.escape(line) for line in FOOTER_LINES)
     # A source URL shown as its own link text, a long input path or a long
     # word in a quote has no place to break, and ran past the column so the
     # page scrolled sideways on a phone. overflow-wrap lets it break anywhere;
@@ -452,9 +460,7 @@ def render_html(report: dict[str, Any]) -> str:
 {body}
 </main>
 <footer>
-Verdicts are model judgments over pages retrieved at run time.
-Quotes are kept only when they appear in the fetched page text.
-Unverifiable means the tool did not confirm the claim, not that the claim is false.
+{footer}
 </footer>
 </body>
 </html>

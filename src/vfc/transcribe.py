@@ -600,7 +600,7 @@ def _whisper_request(chunk: Path) -> dict[str, Any]:
     try:
         payload = with_retries(send)
     except NETWORK_ERRORS as exc:
-        raise service_error(WHISPER_SERVICE, exc) from exc
+        raise service_error(WHISPER_SERVICE, exc, "OPENAI_API_KEY") from exc
     if not isinstance(payload, dict):
         raise ServiceError(
             f"The {WHISPER_SERVICE} request failed: the reply was not a JSON object"

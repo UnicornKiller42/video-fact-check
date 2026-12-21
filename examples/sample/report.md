@@ -28,4 +28,4 @@ Sources:
 - Synthetic fixture page (`../fixture/page.txt`)
   > The Apollo program cost about 25.4 billion dollars
 
-Verdicts are model judgments over retrieved pages. A missing source means the claim could not be checked, not that it is false.
+Verdicts are model judgments over pages retrieved at run time. Quotes are kept only when they appear in the fetched page text. A claim with no verified source quote is marked unverifiable. Unverifiable means the tool did not confirm or refute the claim, not that it is false.

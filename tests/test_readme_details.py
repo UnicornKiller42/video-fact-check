@@ -247,3 +247,32 @@ def test_max_claims_keeps_the_model_s_first_claims_and_lists_no_others():
     # opinion and the claim past the limit are not listed as left out.
     assert [claim.text for claim in kept] == ["D is 9 metres.", "A costs 5 dollars."]
     assert skipped == []
+
+
+def test_quickstart_install_matches_pyproject():
+    tomllib = __import__("pytest").importorskip("tomllib")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))[
+        "project"
+    ]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    quickstart = readme.split("## Quickstart", 1)[1].split("\n## ", 1)[0]
+
+    assert project["scripts"]["vfc"] == "vfc.cli:main"
+    assert project["requires-python"] == ">=3.10"
+    assert "Python 3.10+" in quickstart
+    assert f"pip install {project['name']}" not in readme  # not on PyPI
+    assert "pip install .\n" in quickstart
+
+    # yt-dlp comes with `pip install .`; ffmpeg does not.
+    (yt_dlp,) = [d for d in project["dependencies"] if d.startswith("yt-dlp")]
+    assert yt_dlp == "yt-dlp>=2026.7.4"
+    assert "`pip install .` installs yt-dlp 2026.07.04 or newer" in quickstart
+    assert not any("ffmpeg" in d for d in project["dependencies"])
+    assert "pip does not install ffmpeg" in quickstart
+
+    (whisper,) = project["optional-dependencies"]["local"]
+    assert whisper.startswith("faster-whisper")
+    assert "pip install '.[local]'" in quickstart

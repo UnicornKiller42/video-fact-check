@@ -131,7 +131,16 @@ def search(query: str, limit: int = 5, backend: str | None = None) -> list[dict[
     try:
         return with_retries(lambda: call(query, limit))
     except NETWORK_ERRORS as exc:
-        raise service_error(_SEARCH_NAMES[chosen], exc) from exc
+        raise service_error(_SEARCH_NAMES[chosen], exc, _search_key_name(chosen)) from exc
+
+
+def _search_key_name(backend: str) -> str | None:
+    """The variable the backend's key was read from; DuckDuckGo needs none."""
+    if backend == "tavily":
+        return "TAVILY_API_KEY"
+    if backend == "brave":
+        return "BRAVE_API_KEY" if env_key("BRAVE_API_KEY") else "BRAVE_SEARCH_API_KEY"
+    return None
 
 
 def is_fetchable_url(url: str) -> bool:

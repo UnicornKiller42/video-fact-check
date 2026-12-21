@@ -7,6 +7,8 @@ import http.client
 import json
 import math
 import re
+import socket
+import ssl
 import time
 import urllib.error
 from typing import Callable, TypeVar
@@ -60,23 +62,61 @@ class ServiceError(RuntimeError):
     """A search, model or transcription API call failed; the message is one line."""
 
 
-def service_error(service: str, exc: BaseException) -> ServiceError:
-    """Describe exc without the request itself, so no key can leak."""
+# A wrong, revoked or unpaid key: no rerun helps until the key is changed.
+_KEY_REFUSED = {401, 403}
+
+
+def service_error(service: str, exc: BaseException, key: str | None = None) -> ServiceError:
+    """Describe exc without the request itself, so no key can leak.
+
+    key is the name of the variable the request's key came from. When the
+    service refuses the key (HTTP 401 or 403) the message names it, since
+    the Whisper API, for one, uses OPENAI_API_KEY even with --provider
+    anthropic, and "HTTP 401 Unauthorized" alone does not say which key.
+    """
     if isinstance(exc, urllib.error.HTTPError):
         detail = f"HTTP {exc.code} {exc.reason}".strip()
         code = _error_code(exc)
         if code:
             detail = f"{detail} ({code})"
+        if key and exc.code in _KEY_REFUSED:
+            detail = (
+                f"{detail}. The service did not accept {key}; "
+                "check that it holds a current key with access to this service"
+            )
     elif isinstance(exc, urllib.error.URLError):
-        detail = str(exc.reason)
-    elif isinstance(exc, TimeoutError):
-        detail = "the request timed out"
+        detail = _network_detail(exc.reason) or str(exc.reason)
+    elif (network := _network_detail(exc)) is not None:
+        detail = network
     elif isinstance(exc, ValueError):
         detail = "the reply was not valid JSON"
     else:
         detail = str(exc) or type(exc).__name__
     detail = show_controls(" ".join(detail.split())) or type(exc).__name__
     return ServiceError(f"The {service} request failed: {detail}")
+
+
+def _network_detail(reason: object) -> str | None:
+    """What a failed lookup, certificate check or timeout means, else None.
+
+    urllib passes on the operating system's own words, such as "[Errno 8]
+    nodename nor servname provided, or not known" for a failed DNS lookup,
+    which says neither that the network is the problem nor what to do.
+    """
+    if isinstance(reason, socket.gaierror):
+        return (
+            "the service's name could not be looked up (DNS). "
+            "Check the internet connection and run vfc again"
+        )
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return (
+            "the service's TLS certificate could not be verified. Check the system "
+            "clock and any proxy; Python from python.org on macOS needs its "
+            "Install Certificates.command run once"
+        )
+    if isinstance(reason, TimeoutError):
+        return "the request timed out. Check the internet connection and run vfc again"
+    return None
 
 
 # A passing rate limit (429) or an overloaded service (503, Anthropic 529) is asked again,
