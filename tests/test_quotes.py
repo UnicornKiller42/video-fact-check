@@ -99,3 +99,14 @@ def test_partial_word_still_rejected_after_normalising():
 def test_quote_cannot_start_inside_a_line_broken_word():
     assert not quote_in_page("tainable data", "Our sus-\ntainable data shows it.")
     assert quote_in_page("sustainable data", "Our sus-\ntainable data shows it.")
+
+
+def test_quote_cannot_end_inside_a_page_word():
+    # "by 9" is not on a page that says "by 95%": the figure would change.
+    assert not quote_in_page("cut emissions by 9", "We cut emissions by 95% last year.")
+    assert quote_in_page("cut emissions by 95%", "We cut emissions by 95% last year.")
+
+
+def test_ligature_in_quote_matches_plain_page_letters():
+    # The model reads the raw page text, so it may copy a PDF ligature ("ﬃ").
+    assert quote_in_page("more eﬃcient cooling", "A more efficient cooling loop.")

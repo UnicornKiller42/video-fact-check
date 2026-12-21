@@ -240,3 +240,14 @@ def test_merged_claim_is_checked_again_against_earlier_claims():
     kept = dedupe_claims([short, longest, middle])
     assert [claim.text for claim in kept] == [longest.text]
     assert dedupe_claims(kept) == kept
+
+
+def test_claims_merge_up_to_fifteen_seconds_apart_without_overlap():
+    first = Claim("The Moon landing took place in July 1969", "a", 0.0, 1.0)
+    # The two claims do not overlap in time, so only the start gap counts.
+    at_limit = Claim("The first Moon landing took place in July 1969", "b", 15.0, 16.0)
+    (merged,) = dedupe_claims([first, at_limit])
+    assert merged.text == at_limit.text
+    past_limit = Claim("The first Moon landing took place in July 1969", "b", 15.5, 16.5)
+    kept = dedupe_claims([first, past_limit])
+    assert [claim.text for claim in kept] == [first.text, past_limit.text]

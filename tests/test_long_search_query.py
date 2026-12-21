@@ -48,3 +48,11 @@ def test_one_huge_word_is_cut_inside_it():
 
 def test_short_claim_is_sent_as_one_line():
     assert search_query("The Moon\nlanding  was in 1969.") == "The Moon landing was in 1969."
+
+
+def test_query_of_exactly_the_character_limit_is_kept_whole():
+    words = ["a" * 40] + ["b" * 39] * 9  # 40 + 9 * 39 + 9 spaces = 400
+    query = " ".join(words)
+    assert len(query) == MAX_QUERY_CHARS
+    assert search_query(query) == query
+    assert search_query(query + " extra") == query

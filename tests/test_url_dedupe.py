@@ -70,3 +70,10 @@ def test_reordered_parameters_take_one_page_slot():
         {"url": "https://example.org/other", "title": "other"},
     ]
     assert [item["title"] for item in dedupe_results(results, limit=2)] == ["first", "other"]
+
+
+def test_port_is_default_only_for_its_own_scheme():
+    # https on 80 or http on 443 is another server, not the default port.
+    assert normalize_url("https://example.com:80/a") != normalize_url("https://example.com/a")
+    assert normalize_url("http://example.com:443/a") != normalize_url("http://example.com/a")
+    assert normalize_url("http://example.com:443/a") == "https://example.com:443/a"

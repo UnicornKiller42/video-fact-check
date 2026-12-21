@@ -36,8 +36,10 @@ REPORT = {
 
 def test_html_has_verdict_colors_and_youtube_link():
     html = render_html(REPORT)
-    assert "supported" in html
-    assert "#1b7f4a" in html or "verdict-supported" in html
+    # Each badge has its own verdict's colour. The class name alone is no
+    # check: it is there even when every badge is drawn grey.
+    assert '<span class="badge" style="background:#1b7f4a">supported</span>' in html
+    assert '<span class="badge" style="background:#b42318">contradicted</span>' in html
     assert "t=12s" in html
     assert "twelve astronauts walked on the Moon" in html
     assert "https://example.test/apollo" in html

@@ -200,3 +200,12 @@ def test_search_network_error_is_one_line_exit_1(monkeypatch, tmp_path, capsys, 
     assert "\n" not in message
     assert "tvly-secret" not in message
     assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(1, 1.0), (0.5, 0.5), (85, 0.85), (100, 1.0), ("85%", 0.85), ("0.5%", 0.005)],
+)
+def test_confidence_scale_boundaries(value, expected):
+    # 1 is full confidence, not 1%; above 1 or with a % sign it is a percentage.
+    assert parse_confidence(value) == pytest.approx(expected)

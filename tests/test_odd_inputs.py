@@ -137,3 +137,11 @@ def test_time_marks_skip_unreadable_words():
     words = [None, {"word": "a", "start": "x"}, {"word": "b", "start": 2.0}]
     assert pipeline.time_marks(words) == [[2.0, "b"]]
     assert pipeline.time_marks(None) == []
+
+
+def test_payload_exactly_at_the_limit_keeps_every_word(monkeypatch):
+    transcript = {"text": "a b", "words": [{"word": "a", "start": 0.0, "end": 0.5}]}
+    small = pipeline.claim_request(transcript, 3)
+    monkeypatch.setattr(pipeline, "WORDS_PAYLOAD_LIMIT", len(small))
+    payload = json.loads(pipeline.claim_request(transcript, 3))
+    assert payload == {"transcript": "a b", "words": transcript["words"], "max_claims": 3}

@@ -71,3 +71,17 @@ def test_older_reports_with_plain_text_entries_still_render():
 def test_unknown_reason_is_shown_as_words():
     report = {"claims": [], "skipped_claims": [{"text": "X.", "reason": "model_refused"}]}
     assert "1 claim was left out: model refused." in summary_line(report)
+
+
+def test_unknown_reason_is_listed_after_the_known_ones():
+    report = {
+        "claims": [],
+        "skipped_claims": [
+            {"text": "X.", "reason": "model_refused"},
+            {"text": "Y.", "reason": "no_quote"},
+        ],
+    }
+    assert (
+        "2 claims were left out: 1 because the model gave no quote from the transcript; "
+        "1 because model refused."
+    ) in summary_line(report)

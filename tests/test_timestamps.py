@@ -57,3 +57,14 @@ def test_span_bounds_repeated_span_prefers_occurrence_near_hint():
     ]
     assert span_bounds(words, "prices doubled") == (1.0, 1.9)
     assert span_bounds(words, "prices doubled", near=50.0) == (50.2, 51.0)
+
+
+def test_format_timestamp_hour_rollover_and_truncation():
+    # Seconds are cut, not rounded, the same as the &t= of the deep link:
+    # 59.9 s is still "0:59", and 3599.9 s stays under the hour.
+    assert format_timestamp(59.9) == "0:59"
+    assert format_timestamp(60) == "1:00"
+    assert format_timestamp(3599.9) == "59:59"
+    assert format_timestamp(3600) == "1:00:00"
+    assert format_timestamp(36000) == "10:00:00"
+    assert format_timestamp(-5) == "0:00"

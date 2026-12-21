@@ -56,3 +56,9 @@ def test_claim_without_word_timing_keeps_a_unit_time():
     claims = parse_claims(raw, transcript, skipped=skipped)
     assert [(c.start, c.end) for c in claims] == [(90.0, 92.5)]
     assert skipped == []
+
+
+@pytest.mark.parametrize("value", ["1:-30", "-1:90", "1:00:-5"])
+def test_clock_time_with_a_negative_part_is_unreadable(value):
+    # Summed, "1:-30" would read as 30 s and "-1:90" as 30 s too.
+    assert parse_time(value) is None

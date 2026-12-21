@@ -93,6 +93,8 @@ def test_no_retry_when_out_of_credit(monkeypatch, waits):
     [
         (429, "Wed, 21 Oct 2015 07:28:00 GMT", 0.0),  # a date in the past
         (429, "3600", None),  # too long to wait for
+        (429, "60", 60.0),  # the 60 s cap itself is still waited for
+        (429, "61", None),  # one second over the cap is not
         (429, "soon", 1.0),  # unreadable: back off as usual
         (500, "1", None),  # not a rate limit
         (401, None, None),
