@@ -480,6 +480,11 @@ def run(
             check=lambda raw: _require_claims(raw, transcript, max_claims),
         )
         claims = parse_claims(raw_claims, transcript, max_claims=max_claims, skipped=skipped)
+        # The model does not always list claims in the order they are said,
+        # and the reports number them, so they go in video order. The sort is
+        # stable and comes after the --max-claims cut, which keeps the
+        # model's own choice of claims.
+        claims.sort(key=lambda claim: (claim.start, claim.end))
     judged: list[dict] = []
     for claim in claims:
         query = claim.text

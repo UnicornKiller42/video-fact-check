@@ -401,6 +401,10 @@ def render_html(report: dict[str, Any]) -> str:
             lists += f"<ul class='empty'>{items}</ul>"
         body = f"<p class='empty'>{_h(note)}</p>{lists}\n" + body
     title = _h(report.get("input") or "Fact-check")
+    # A source URL shown as its own link text, a long input path or a long
+    # word in a quote has no place to break, and ran past the column so the
+    # page scrolled sideways on a phone. overflow-wrap lets it break anywhere;
+    # break-word comes first for browsers without "anywhere".
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -409,7 +413,8 @@ def render_html(report: dict[str, Any]) -> str:
 <title>Fact-check — {title}</title>
 <style>
   body {{ font-family: Georgia, "Iowan Old Style", serif; margin: 2rem auto; max-width: 42rem;
-         color: #1a1a1a; background: #fafafa; line-height: 1.45; padding: 0 1rem; }}
+         color: #1a1a1a; background: #fafafa; line-height: 1.45; padding: 0 1rem;
+         overflow-wrap: break-word; overflow-wrap: anywhere; }}
   h1 {{ font-size: 1.4rem; font-weight: 600; }}
   .meta {{ color: #444; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.9rem; }}
   article.claim {{ background: #fff; border: 1px solid #e4e4e4; border-radius: 8px;

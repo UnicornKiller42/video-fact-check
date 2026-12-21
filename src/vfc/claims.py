@@ -106,8 +106,30 @@ def _extract_json(raw: str) -> dict:
     return data
 
 
+# "1h2m3s", "1m30s", "90s", "2 min 5 sec": a form models sometimes use.
+_UNIT_TIME = re.compile(
+    r"(?:(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?)?\s*"
+    r"(?:(\d+(?:\.\d+)?)\s*m(?:in(?:utes?|s)?)?)?\s*"
+    r"(?:(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?|s)?)?)?",
+    re.IGNORECASE,
+)
+# "12,5", "1m2,5s" or "0:01:02,500" (as in SRT subtitles): a decimal comma.
+_DECIMAL_COMMA = re.compile(r"(?<=\d),(?=\d)")
+
+
+def _unit_time(text: str) -> float | None:
+    match = _UNIT_TIME.fullmatch(text)
+    if not match or not any(match.groups()):
+        return None
+    hours, minutes, secs = (float(group or 0) for group in match.groups())
+    return hours * 3600 + minutes * 60 + secs
+
+
 def parse_time(value: Any) -> float | None:
-    """Seconds from a number, "12.5", "0:05", or "1:02:03.5"; None if unreadable."""
+    """Seconds from a number, "12.5", "12,5", "0:05", "1:02:03.5" or "1h2m3s".
+
+    None if unreadable.
+    """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -119,6 +141,11 @@ def parse_time(value: Any) -> float | None:
         text = value.strip()
         if not text:
             return None
+        if "." not in text and text.count(",") == 1:
+            text = _DECIMAL_COMMA.sub(".", text)
+        unit_seconds = _unit_time(text)
+        if unit_seconds is not None:
+            text = repr(unit_seconds)
         parts = text.split(":")
         if len(parts) > 3:
             return None
@@ -176,6 +203,7 @@ def parse_claims(
     ends = [parse_time(word.get("end")) for word in words if isinstance(word, dict)]
     last_end = max((end for end in ends if end), default=None)
     claims: list[Claim] = []
+    left_out: list[dict] = []
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -187,15 +215,14 @@ def parse_claims(
         span = _field_text(item.get("transcript_span"))
         text = _field_text(item.get("text"))
         if not span or not text:
-            if skipped is not None and (text or span):
+            if text or span:
                 reason = SKIP_NO_QUOTE if not span else SKIP_NO_TEXT
-                skipped.append({"text": text or span, "reason": reason})
+                left_out.append({"text": text or span, "reason": reason})
             continue
         # The model often changes case or drops a comma when it copies the
         # span. Those words are still in the video, so the claim is kept.
         if fold_whitespace(span) not in full and not span_in_text(span, full):
-            if skipped is not None:
-                skipped.append({"text": text, "reason": SKIP_QUOTE_NOT_FOUND})
+            left_out.append({"text": text, "reason": SKIP_QUOTE_NOT_FOUND})
             continue
         start = parse_time(item.get("start"))
         end = parse_time(item.get("end"))
@@ -203,8 +230,7 @@ def parse_claims(
         if bounds is not None:
             start, end = bounds
         if start is None or end is None:
-            if skipped is not None:
-                skipped.append({"text": text, "reason": SKIP_NO_TIME})
+            left_out.append({"text": text, "reason": SKIP_NO_TIME})
             continue
         if bounds is None:
             # The model's own guess: keep it inside the video and in order,
@@ -220,7 +246,30 @@ def parse_claims(
                 end=end,
             )
         )
-    return dedupe_claims(claims)[: max_claims if max_claims is not None else None]
+    kept = dedupe_claims(claims)[: max_claims if max_claims is not None else None]
+    if skipped is not None:
+        # The model may list a claim it could not place more than once; the
+        # report names it once, with the first reason, and counts it once.
+        # A claim that another copy placed is checked, so it is not left out.
+        seen = {_skip_key(entry) for entry in skipped}
+        seen.update(_claim_key(claim.text) for claim in kept)
+        for entry in left_out:
+            key = _skip_key(entry)
+            if key not in seen:
+                seen.add(key)
+                skipped.append(entry)
+    return kept
+
+
+def _claim_key(text: str) -> tuple[str, ...]:
+    """The words of a claim as claim dedup sees them: case and punctuation aside."""
+    words = tuple(word.casefold() for word in _words(text))
+    return words or (fold_whitespace(text).casefold(),)
+
+
+def _skip_key(entry: Any) -> tuple[str, ...]:
+    text = entry.get("text") if isinstance(entry, dict) else entry
+    return _claim_key(str(text or ""))
 
 
 _CONTRACTIONS = re.compile(r"\b(?:(can)not|(ca)n['’]t|(wo)n['’]t)\b", re.IGNORECASE)
