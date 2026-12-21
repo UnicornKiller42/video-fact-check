@@ -345,6 +345,9 @@ def render_markdown(report: dict[str, Any]) -> str:
 
 
 def render_html(report: dict[str, Any]) -> str:
+    # Claims, quotes and titles may be Arabic, Hebrew or Persian. In this
+    # English page they would run left to right, putting the final "." or
+    # a figure's "%" on the wrong side, so each sets its own direction.
     rows: list[str] = []
     for claim in report.get("claims") or []:
         start = float(claim.get("start") or 0)
@@ -367,7 +370,9 @@ def render_html(report: dict[str, Any]) -> str:
                 link = f'<a href="{html.escape(url)}">{title or _h(url)}</a>'
             else:
                 link = f"{title} ({_h(url)})" if title else _h(url)
-            quotes.append(f"<blockquote><p>{quote}</p><p>{link}</p></blockquote>")
+            quotes.append(
+                f'<blockquote><p dir="auto">{quote}</p><p dir="auto">{link}</p></blockquote>'
+            )
         quote_html = "".join(quotes) or f"<p class='empty'>{html.escape(NO_SOURCE_NOTE)}</p>"
         rows.append(
             f"""
@@ -377,9 +382,9 @@ def render_html(report: dict[str, Any]) -> str:
                 <span class="badge" style="background:{color}">{_h(verdict)}</span>
                 <span class="conf">{html.escape(conf)}</span>
               </header>
-              <h2>{_h(claim.get("text") or "")}</h2>
-              <p class="span">{_h(claim.get("transcript_span") or "")}</p>
-              <p class="why">{_h(claim.get("reasoning") or "")}</p>
+              <h2 dir="auto">{_h(claim.get("text") or "")}</h2>
+              <p class="span" dir="auto">{_h(claim.get("transcript_span") or "")}</p>
+              <p class="why" dir="auto">{_h(claim.get("reasoning") or "")}</p>
               {quote_html}
             </article>
             """
@@ -392,7 +397,7 @@ def render_html(report: dict[str, Any]) -> str:
         for reason, texts in groups:
             if len(groups) > 1:
                 lists += f"<p class='empty'>{_h(f'Left out because {reason}:')}</p>"
-            items = "".join(f"<li>{_h(text)}</li>" for text in texts)
+            items = "".join(f'<li dir="auto">{_h(text)}</li>' for text in texts)
             lists += f"<ul class='empty'>{items}</ul>"
         body = f"<p class='empty'>{_h(note)}</p>{lists}\n" + body
     title = _h(report.get("input") or "Fact-check")

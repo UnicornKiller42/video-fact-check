@@ -345,8 +345,8 @@ def _brave(query: str, limit: int) -> list[dict[str, str]]:
         results.append(
             {
                 "url": item.get("url") or "",
-                "title": item.get("title") or "",
-                "snippet": item.get("description") or "",
+                "title": _markup_text(item.get("title")),
+                "snippet": _markup_text(item.get("description")),
             }
         )
     return dedupe_results(results, limit)
@@ -360,15 +360,25 @@ _DDG_SNIP = re.compile(
     r'class="result__snippet"[^>]*>(.*?)</(?:a|td|div)>',
     re.IGNORECASE | re.DOTALL,
 )
-_TAGS = re.compile(r"<[^>]+>")
+
+
+def _markup_text(value) -> str:
+    """Text of a search result's HTML title or snippet.
+
+    DuckDuckGo and Brave send these as HTML: "AT&amp;T&#x27;s" with the
+    query words in <b> or <strong>. Kept as they came, the reports showed
+    the entities and tags as written, and "<b>Apollo</b>&#x27;s" became
+    "Apollo 's". Tavily sends plain text and does not come through here.
+    """
+    return html_to_text(value) if isinstance(value, str) else ""
 
 
 def parse_duckduckgo_html(html: str, limit: int = 5) -> list[dict[str, str]]:
     results = []
-    snippets = [re.sub(r"\s+", " ", _TAGS.sub(" ", snip)).strip() for snip in _DDG_SNIP.findall(html)]
+    snippets = [_markup_text(snip) for snip in _DDG_SNIP.findall(html)]
     for index, match in enumerate(_DDG_LINK.finditer(html)):
         href = match.group(1)
-        title = re.sub(r"\s+", " ", _TAGS.sub(" ", match.group(2))).strip()
+        title = _markup_text(match.group(2))
         url = _unwrap_ddg(href)
         if url is None or not url.startswith("http"):
             continue

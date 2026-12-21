@@ -113,5 +113,5 @@ def test_html_blank_title_falls_back_to_url():
         )
     )
     assert '<a href="https://example.test/a">https://example.test/a</a>' in page
-    assert "<p>javascript:alert(1)</p>" in page
-    assert "<p> (javascript" not in page
+    assert '<p dir="auto">javascript:alert(1)</p>' in page
+    assert '<p dir="auto"> (javascript' not in page

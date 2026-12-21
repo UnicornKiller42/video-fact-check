@@ -318,10 +318,14 @@ def judge_claim(
             "reasoning": "The model's verdict response could not be parsed.",
             "evidence": [],
         }
-    verdict = _verdict_text(data.get("verdict")).lower() or "unverifiable"
+    # Models often bold or quote the label, or end it with a full stop:
+    # "**Contradicted**", "Supported.". Only the marks around it are dropped.
+    verdict = re.sub(r"^[\W_]+|[\W_]+$", "", _verdict_text(data.get("verdict")).lower())
+    confidence = parse_confidence(data.get("confidence"))
     if verdict not in VERDICTS:
         verdict = "unverifiable"
-    confidence = parse_confidence(data.get("confidence"))
+        # The confidence was for a verdict that is not kept ("false" at 0.95).
+        confidence = 0.0
     evidence = data.get("evidence") or []
     if not isinstance(evidence, list):
         evidence = []
@@ -592,6 +596,16 @@ def write_report(report: dict, out_dir: Path) -> None:
         raise _out_dir_error(out_dir, exc) from None
 
 
+# Half of a surrogate pair, such as a model reply's "\ud83d" escape with the
+# other half missing. UTF-8 cannot hold one, so writing it would fail.
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _utf8_text(text: str) -> str:
+    """The text with each lone surrogate shown as U+FFFD."""
+    return _LONE_SURROGATE.sub("\ufffd", text)
+
+
 def _write_report(report: dict, out_dir: Path) -> None:
     """Write all three reports, or none of them.
 
@@ -603,14 +617,15 @@ def _write_report(report: dict, out_dir: Path) -> None:
     texts = {
         "report.html": lambda: render_html(report),
         "report.md": lambda: render_markdown(report),
-        "report.json": lambda: json.dumps(render_json(report), indent=2),
+        # Letters as written, not \u escapes: "Köln", not "K\u00f6ln".
+        "report.json": lambda: json.dumps(render_json(report), indent=2, ensure_ascii=False),
     }
     written: list[tuple[Path, Path]] = []
     try:
         for name, text in texts.items():
             tmp = out_dir / f".{name}.{os.getpid()}.tmp"
             written.append((tmp, out_dir / name))
-            tmp.write_text(text(), encoding="utf-8")
+            tmp.write_text(_utf8_text(text()), encoding="utf-8")
         for tmp, final in written:
             os.replace(tmp, final)
     except BaseException:
