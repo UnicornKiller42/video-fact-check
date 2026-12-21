@@ -31,7 +31,7 @@ def test_full_disk_on_cache_write_still_writes_reports(monkeypatch, tmp_path, ca
     transcript = json.loads(FIXTURE.read_text())
     calls = []
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: calls.append("whisper") or transcript)
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: calls.append("whisper") or transcript)
     monkeypatch.setattr(pipeline, "complete", lambda *args: CLAIMS)
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")

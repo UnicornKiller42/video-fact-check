@@ -16,7 +16,7 @@ def _setup(monkeypatch):
         return work / "audio.wav"
 
     monkeypatch.setattr(pipeline, "prepare_audio", fake_prepare)
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: TRANSCRIPT)
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: TRANSCRIPT)
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")
     return transcribed

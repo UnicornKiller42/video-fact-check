@@ -31,7 +31,7 @@ def _fake_pipeline(monkeypatch, seen):
         return Path(source)
 
     monkeypatch.setattr(pipeline, "prepare_audio", prepare)
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: transcript)
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: transcript)
     monkeypatch.setattr(pipeline, "complete", lambda *args: '{"claims": []}')
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")

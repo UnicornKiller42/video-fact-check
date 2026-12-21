@@ -35,7 +35,7 @@ def fakes(monkeypatch):
         return json.dumps({"verdict": "unverifiable", "confidence": 0, "evidence": []})
 
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: sent.get("transcript", TRANSCRIPT))
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: sent.get("transcript", TRANSCRIPT))
     monkeypatch.setattr(pipeline, "complete", fake_complete)
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")

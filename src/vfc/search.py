@@ -15,7 +15,7 @@ import urllib.request
 from html import unescape as html_unescape
 from html.parser import HTMLParser
 
-from vfc.errors import NETWORK_ERRORS, service_error
+from vfc.errors import NETWORK_ERRORS, service_error, with_retries
 from vfc.keys import env_key
 
 _SEARCH_NAMES = {
@@ -100,11 +100,32 @@ def search_backend(choice: str | None = None) -> str:
     return resolve_search(choice)
 
 
+# Brave refuses a query over 400 characters or 50 words, and Tavily one over
+# 400 characters, with an HTTP error that ended the whole run.
+MAX_QUERY_CHARS = 400
+MAX_QUERY_WORDS = 50
+
+
+def search_query(text: str) -> str:
+    """The claim as a query the search services take: on one line, at most
+    MAX_QUERY_WORDS words and MAX_QUERY_CHARS characters, cut between words."""
+    words = text.split()[:MAX_QUERY_WORDS]
+    query = ""
+    for word in words:
+        longer = f"{query} {word}" if query else word
+        if len(longer) > MAX_QUERY_CHARS:
+            break
+        query = longer
+    # A single word longer than the limit is cut inside the word.
+    return query or " ".join(words)[:MAX_QUERY_CHARS]
+
+
 def search(query: str, limit: int = 5, backend: str | None = None) -> list[dict[str, str]]:
     chosen = resolve_search(backend)
+    query = search_query(query)
     call = {"tavily": _tavily, "brave": _brave}.get(chosen, _duckduckgo)
     try:
-        return call(query, limit)
+        return with_retries(lambda: call(query, limit))
     except NETWORK_ERRORS as exc:
         raise service_error(_SEARCH_NAMES[chosen], exc) from exc
 

@@ -18,7 +18,7 @@ def fakes(monkeypatch):
     def fake_prepare_audio(source, work):
         return Path(source)
 
-    def fake_transcribe(audio):
+    def fake_transcribe(audio, cache=None):
         calls["transcribe"].append(Path(audio).read_text())
         return transcript
 

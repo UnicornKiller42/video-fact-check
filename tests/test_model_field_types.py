@@ -52,7 +52,7 @@ def test_run_survives_list_quote_from_verdict_model(monkeypatch, tmp_path):
         return json.dumps({"verdict": "supported", "confidence": 0.9, "evidence": evidence})
 
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: transcript)
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: transcript)
     monkeypatch.setattr(pipeline, "complete", fake_complete)
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")

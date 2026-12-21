@@ -87,7 +87,7 @@ def _fake_run(monkeypatch, hits, fetched):
     claims = {"claims": [{"text": "A claim.", "transcript_span": span, "start": 0, "end": 1}]}
     replies = iter([json.dumps(claims), json.dumps({"verdict": "unverifiable", "evidence": []})])
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: transcript)
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: transcript)
     monkeypatch.setattr(pipeline, "complete", lambda *args: next(replies))
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")
@@ -145,7 +145,7 @@ def test_llm_network_error_is_one_line_exit_1(monkeypatch, tmp_path, capsys, fai
     monkeypatch.setattr(llm.urllib.request, "urlopen", failing_urlopen)
     transcript = json.loads(FIXTURE.read_text())
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: transcript)
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: transcript)
     source = tmp_path / "talk.mp3"
     source.write_text("audio")
     with pytest.raises(SystemExit) as info:
@@ -186,7 +186,7 @@ def test_search_network_error_is_one_line_exit_1(monkeypatch, tmp_path, capsys, 
     span = " ".join(word["word"] for word in words[:4])
     claims = {"claims": [{"text": "A claim.", "transcript_span": span, "start": 0, "end": 1}]}
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: transcript)
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: transcript)
     monkeypatch.setattr(pipeline, "complete", lambda *args: json.dumps(claims))
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")

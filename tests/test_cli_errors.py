@@ -14,7 +14,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "transcript.json"
 def _fake_pipeline(monkeypatch, claim_response):
     transcript = json.loads(FIXTURE.read_text())
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: transcript)
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: transcript)
     monkeypatch.setattr(pipeline, "complete", lambda *args: claim_response)
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")

@@ -13,7 +13,7 @@ def fakes(monkeypatch):
     calls = {"transcribe": 0, "search": [], "llm": 0}
     transcript = json.loads(FIXTURE.read_text())
 
-    def fake_transcribe(audio):
+    def fake_transcribe(audio, cache=None):
         calls["transcribe"] += 1
         return transcript
 

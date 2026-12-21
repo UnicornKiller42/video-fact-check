@@ -39,7 +39,7 @@ def _setup(monkeypatch, results):
         return results.pop(0)
 
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: transcript)
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: transcript)
     monkeypatch.setattr(pipeline, "complete", fake_complete)
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")

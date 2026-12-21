@@ -55,7 +55,7 @@ def test_cache_key_is_the_same_for_url_spellings(monkeypatch, tmp_path):
 def test_scheme_less_youtube_url_gets_deep_links(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(work))
-    monkeypatch.setattr(pipeline, "transcribe", lambda audio: {"text": "", "words": []})
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: {"text": "", "words": []})
     monkeypatch.setattr(pipeline, "complete", lambda *a: '{"claims": []}')
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")

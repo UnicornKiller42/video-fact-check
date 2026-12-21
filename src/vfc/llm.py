@@ -6,7 +6,7 @@ import json
 import urllib.request
 from typing import Any
 
-from vfc.errors import NETWORK_ERRORS, ServiceError, service_error
+from vfc.errors import NETWORK_ERRORS, ServiceError, service_error, with_retries
 from vfc.keys import env_key
 
 __all__ = ["ServiceError", "complete", "default_model", "resolve_provider"]
@@ -83,7 +83,7 @@ def complete(provider: str, model: str, system: str, user: str) -> str:
     else:
         raise SystemExit(f"unknown provider {provider}")
     try:
-        return call(model, system, user)
+        return with_retries(lambda: call(model, system, user))
     except NETWORK_ERRORS as exc:
         raise service_error(_SERVICE_NAMES[provider], exc) from exc
 

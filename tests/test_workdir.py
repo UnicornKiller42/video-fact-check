@@ -28,7 +28,7 @@ def test_each_url_is_transcribed_from_its_own_download(monkeypatch, tmp_path):
 
     seen = []
 
-    def fake_transcribe(audio):
+    def fake_transcribe(audio, cache=None):
         text = Path(audio).read_text()
         seen.append(text)
         return {"text": text, "words": []}
@@ -80,7 +80,7 @@ def test_video_link_inside_a_playlist_transcribes_only_that_video(monkeypatch, t
 
     seen = []
 
-    def fake_transcribe(audio):
+    def fake_transcribe(audio, cache=None):
         seen.append(Path(audio).read_text())
         return {"text": "", "words": []}
 

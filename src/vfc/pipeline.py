@@ -201,12 +201,13 @@ def claim_request(transcript: dict, max_claims: int) -> str:
     """The claim-extraction request: the text with every timed word, or,
     when that would be over WORDS_PAYLOAD_LIMIT, the text with time_marks."""
     text = transcript.get("text")
-    request = json.dumps(
-        {"transcript": text, "words": transcript.get("words"), "max_claims": max_claims}
-    )
-    if len(request) <= WORDS_PAYLOAD_LIMIT:
-        return request
-    return json.dumps(
+    words = {"transcript": text, "words": transcript.get("words"), "max_claims": max_claims}
+    # The size is judged on the escaped form, as before: a Chinese or Russian
+    # letter counts six characters there, which keeps a transcript in those
+    # scripts, at more tokens per letter, inside the model's context.
+    if len(json.dumps(words)) <= WORDS_PAYLOAD_LIMIT:
+        return model_json(words)
+    return model_json(
         {
             "transcript": text,
             "time_marks": time_marks(transcript.get("words")),
@@ -216,6 +217,17 @@ def claim_request(transcript: dict, max_claims: int) -> str:
             "max_claims": max_claims,
         }
     )
+
+
+def model_json(data: Any, indent: int | None = None) -> str:
+    """JSON for a model request, with letters as written, not \\u escapes.
+
+    Escaped, "Москва" reached the model as "\\u041c\\u043e..." and the
+    transcript of a Japanese video likewise: several times the tokens, and
+    the transcript and page quotes the model must copy word for word were
+    in a form it had to decode first. The HTTP body is still escaped JSON.
+    """
+    return json.dumps(data, indent=indent, ensure_ascii=False)
 
 
 def _extract_json_object(raw: str) -> dict:
@@ -305,7 +317,7 @@ def judge_claim(
     passages: list[dict],
     cache: DiskCache | None = None,
 ) -> dict:
-    user = json.dumps({"claim": claim_text, "passages": passages}, indent=2)
+    user = model_json({"claim": claim_text, "passages": passages}, indent=2)
     raw = cached_complete(
         cache, provider, model, VERDICT_SYSTEM, user, check=_extract_json_object
     )
@@ -447,7 +459,7 @@ def run(
         # can never be picked up and cached under this one's key.
         with tempfile.TemporaryDirectory(prefix="vfc-") as work:
             audio = prepare_audio(source, Path(work))
-            transcript = transcribe(audio)
+            transcript = transcribe(audio, cache=cache)
         for key in transcript_keys:
             cache.set("transcript", key, transcript)
 

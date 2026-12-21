@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -15,12 +16,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from vfc.cache import DiskCache
 from vfc.display import show_controls
-from vfc.errors import NETWORK_ERRORS, ServiceError, service_error
+from vfc.errors import NETWORK_ERRORS, ServiceError, service_error, with_retries
 from vfc.keys import env_key
 from vfc.timestamps import _norm
 
 WHISPER_SERVICE = "OpenAI Whisper API"
+WHISPER_MODEL = "whisper-1"
 
 # Oldest yt-dlp without a published advisory; keep in step with pyproject.toml.
 YT_DLP_MIN_VERSION = "2026.07.04"
@@ -226,9 +229,10 @@ def download_audio(url: str, dest_dir: Path) -> Path:
     return wav
 
 
-def transcribe(audio: Path) -> dict[str, Any]:
+def transcribe(audio: Path, cache: DiskCache | None = None) -> dict[str, Any]:
+    """Transcribe audio; with a cache, each Whisper API chunk is kept as it arrives."""
     if env_key("OPENAI_API_KEY"):
-        return _openai_whisper(audio)
+        return _openai_whisper(audio, cache)
     return _faster_whisper(audio)
 
 
@@ -475,7 +479,7 @@ def _join_texts(texts: list[str]) -> str:
     return joined
 
 
-def _openai_whisper(audio: Path) -> dict[str, Any]:
+def _openai_whisper(audio: Path, cache: DiskCache | None = None) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="vfc-chunks-") as tmp:
         full = Path(tmp) / "audio.wav"
         # Always re-encode, even WAV input, so chunk sizes are predictable.
@@ -501,7 +505,7 @@ def _openai_whisper(audio: Path) -> dict[str, Any]:
         results = []
         for index, chunk in enumerate(chunks):
             offset = index * CHUNK_SECONDS
-            payload = _whisper_request(chunk)
+            payload = _cached_whisper_request(chunk, cache)
             text = (payload.get("text") or "").strip()
             raw_words = payload.get("words")
             timed = [
@@ -534,13 +538,32 @@ def _timed_word(word: Any, offset: float) -> dict[str, Any] | None:
     }
 
 
+def _cached_whisper_request(chunk: Path, cache: DiskCache | None) -> dict[str, Any]:
+    """_whisper_request(), with each reply kept in the cache as it arrives.
+
+    When a later chunk fails, say on HTTP 429, a rerun uploads only the
+    chunks not yet transcribed. The key holds the model and a hash of the
+    chunk's bytes, so a changed audio file or model never reuses a reply.
+    """
+    if cache is None:
+        return _whisper_request(chunk)
+    digest = hashlib.sha256(chunk.read_bytes()).hexdigest()
+    key = f"{WHISPER_MODEL}\n{digest}"
+    payload = cache.get("whisper-chunk", key)
+    if isinstance(payload, dict):
+        return payload
+    payload = _whisper_request(chunk)
+    cache.set("whisper-chunk", key, payload)
+    return payload
+
+
 def _whisper_request(chunk: Path) -> dict[str, Any]:
     boundary = uuid.uuid4().hex
     file_bytes = chunk.read_bytes()
     parts = [
         f"--{boundary}\r\n".encode(),
         b'Content-Disposition: form-data; name="model"\r\n\r\n',
-        b"whisper-1\r\n",
+        f"{WHISPER_MODEL}\r\n".encode(),
         f"--{boundary}\r\n".encode(),
         b'Content-Disposition: form-data; name="response_format"\r\n\r\n',
         b"verbose_json\r\n",
@@ -568,9 +591,12 @@ def _whisper_request(chunk: Path) -> dict[str, Any]:
     )
     # A bad key, a rate limit, a dropped connection or a reply that is not
     # JSON ends the run with one line naming the service, not a traceback.
-    try:
+    def send() -> Any:
         with urllib.request.urlopen(req, timeout=300) as resp:
-            payload = json.loads(resp.read().decode())
+            return json.loads(resp.read().decode())
+
+    try:
+        payload = with_retries(send)
     except NETWORK_ERRORS as exc:
         raise service_error(WHISPER_SERVICE, exc) from exc
     if not isinstance(payload, dict):
