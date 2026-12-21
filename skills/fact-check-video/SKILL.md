@@ -17,9 +17,12 @@ Optional flags:
 
 - `--model MODEL` and `--provider openai|anthropic` select the chat model. Transcription uses the OpenAI Whisper API when `OPENAI_API_KEY` is set, otherwise local faster-whisper.
 - `--dry-run` prints estimated calls and does not transcribe, search, or call a model.
-- `--cache DIR` reuses transcripts, search hits, fetched pages, and model replies.
+- `--search tavily|brave|duckduckgo` picks the search backend instead of the one the keys below choose.
+- `--cache DIR` reuses transcripts, search hits, fetched pages, and model replies (default `.vfc-cache` in the current folder). Nothing in it expires, so a rerun gives the same sources and verdicts; for fresh searches, delete the folder or pass another `--cache`.
 
 Requires one of `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` for claim extraction and verdicts. Search uses `TAVILY_API_KEY`, else `BRAVE_API_KEY` or `BRAVE_SEARCH_API_KEY`. DuckDuckGo HTML search is opt-in only: pass `--search duckduckgo` or set `VFC_ALLOW_DDG=1`. Without a search key and without that opt-in, vfc exits and asks for a key or the opt-in. DuckDuckGo search reads DuckDuckGo's HTML results page. This is an unofficial method, not a DuckDuckGo API, it is subject to DuckDuckGo's terms of use, and you use it at your own risk.
+
+If vfc exits with a non-zero status (1 when it cannot run, such as a missing key or input file, 2 for a bad option), report its stderr message and do not read `report.json`: a file there is from an earlier run.
 
 ## Summarize
 
@@ -32,5 +35,7 @@ For each claim, report:
 - verdict and confidence
 - the transcript span
 - each evidence quote with its URL
+
+`claims` holds at most `--max-claims` claims, the first ones the model listed; claims past that limit and claims the model marked as opinions are not in the JSON at all, so do not call the list complete. `skipped_claims` lists claims left out because their quote or time was not found in the transcript, each with `text` and `reason`; name them. If `no_speech` is true, say the video had no speech, not that it made no checkable claims.
 
 State the counts of supported, contradicted, misleading, and unverifiable claims. Note that unverifiable means the pages did not confirm the claim. Do not add sources that are not in the JSON. If `evidence` is empty, say that no verbatim quote was kept.

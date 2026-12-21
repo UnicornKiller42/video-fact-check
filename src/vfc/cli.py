@@ -47,7 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         choices=("openai", "anthropic"),
         default=None,
-        help="LLM provider (default: openai if OPENAI_API_KEY is set, else anthropic)",
+        help="LLM provider (default: openai if OPENAI_API_KEY is set, else anthropic if "
+        "ANTHROPIC_API_KEY is set; with neither a run stops and asks for a key)",
     )
     parser.add_argument(
         "--max-claims",
@@ -59,7 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--search",
         choices=("tavily", "brave", "duckduckgo"),
         default=None,
-        help="search backend (default: Tavily, else Brave; DuckDuckGo only with this flag or VFC_ALLOW_DDG=1)",
+        help="search backend (default: tavily if TAVILY_API_KEY is set, else brave if "
+        "BRAVE_API_KEY or BRAVE_SEARCH_API_KEY is set; duckduckgo only with this flag "
+        "or VFC_ALLOW_DDG=1)",
     )
     parser.add_argument(
         "--dry-run",
