@@ -419,13 +419,17 @@ def run(
         shown_model = model_name
         if provider_name and missing_key(provider_name):
             shown_model = f"{shown_model} (needs {missing_key(provider_name)})"
-        if shown_model is None:
+        if provider_name is None:
             # Name the model a real run would pick, so a set key is not
-            # reported as missing.
+            # reported as missing. A --model with no key at all is shown
+            # with the keys it needs, as a real run would stop on it.
             try:
-                shown_model = default_model(resolve_provider(None))
+                picked = default_model(resolve_provider(None))
             except SystemExit:
-                shown_model = "(needs OPENAI_API_KEY or ANTHROPIC_API_KEY)"
+                needs = "(needs OPENAI_API_KEY or ANTHROPIC_API_KEY)"
+                shown_model = f"{shown_model} {needs}" if shown_model else needs
+            else:
+                shown_model = shown_model or picked
         print(f"  search backend: {backend_name}")
         print(f"  claim model: {shown_model}")
         return {"dry_run": True, "estimates": calls}

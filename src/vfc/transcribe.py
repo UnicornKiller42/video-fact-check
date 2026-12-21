@@ -185,6 +185,10 @@ def warn_if_old_yt_dlp() -> None:
     )
 
 
+def live_stream_message(url: str) -> str:
+    return f"{show_controls(url)} is a live stream; run vfc on it again once the stream has ended"
+
+
 def download_audio(url: str, dest_dir: Path) -> Path:
     dest_dir.mkdir(parents=True, exist_ok=True)
     warn_if_old_yt_dlp()
@@ -200,13 +204,19 @@ def download_audio(url: str, dest_dir: Path) -> Path:
         "--no-playlist",
         "--playlist-items",
         "1",
+        # A stream that is still live would be recorded until it ends,
+        # hours later, before anything is transcribed. yt-dlp skips it.
+        "--match-filter",
+        "!is_live",
         "-o",
         template,
         url,
     ]
-    run_tool(cmd)
+    output = run_tool(cmd)
     wavs = sorted(dest_dir.glob("audio.*"))
     if not wavs:
+        if "!is_live" in output:
+            raise SystemExit(live_stream_message(url))
         raise SystemExit("yt-dlp did not produce an audio file")
     wav = wavs[0]
     if wav.suffix.lower() != ".wav":

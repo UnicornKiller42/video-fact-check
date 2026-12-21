@@ -11,6 +11,7 @@ from vfc import __version__
 from vfc.claims import ClaimsParseError
 from vfc.display import show_controls
 from vfc.errors import ServiceError
+from vfc.llm import default_model
 from vfc.pipeline import run
 from vfc.report import summary_line
 from vfc.transcribe import normalize_url
@@ -31,9 +32,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--cache",
         default=".vfc-cache",
-        help="cache directory for transcripts, searches, pages, and model replies",
+        help="cache directory for transcripts, searches, pages, and model replies "
+        "(default: .vfc-cache)",
     )
-    parser.add_argument("--model", default=None, help="chat model name for the chosen provider")
+    parser.add_argument(
+        "--model",
+        default=None,
+        help=(
+            "chat model name for the chosen provider (default: "
+            f"{default_model('openai')} for OpenAI, {default_model('anthropic')} for Anthropic)"
+        ),
+    )
     parser.add_argument(
         "--provider",
         choices=("openai", "anthropic"),

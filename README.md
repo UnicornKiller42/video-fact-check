@@ -12,7 +12,7 @@ It's a research aid, not a judge. Please open the sources yourself before you sh
 
 ## Quickstart
 
-Needs Python 3.10+ and ffmpeg (with ffprobe) on your PATH. For links vfc runs the yt-dlp on your PATH, which should be 2026.07.04 or newer; vfc warns if it is older (`pip install -U yt-dlp`).
+Needs Python 3.10+ and ffmpeg (with ffprobe) on your PATH. For links vfc runs the yt-dlp on your PATH, which should be 2026.07.04 or newer; vfc warns if it is older (`pip install -U yt-dlp`). A stream that is still live is not recorded: vfc stops and asks you to run it again once the stream has ended.
 
 ```bash
 pip install .
