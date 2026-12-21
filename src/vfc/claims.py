@@ -115,6 +115,8 @@ def parse_claims(
         raise ClaimsParseError("claims must be a JSON list")
     full = fold_whitespace(transcript_text(transcript))
     words = list(transcript.get("words") or [])
+    ends = [parse_time(word.get("end")) for word in words if isinstance(word, dict)]
+    last_end = max((end for end in ends if end), default=None)
     claims: list[Claim] = []
     for item in items:
         if not isinstance(item, dict):
@@ -144,6 +146,12 @@ def parse_claims(
             if skipped is not None:
                 skipped.append({"text": text, "reason": SKIP_NO_TIME})
             continue
+        if bounds is None:
+            # The model's own guess: keep it inside the video and in order,
+            # or the report shows "0:30–0:10" or links past the end.
+            if last_end is not None:
+                start, end = min(start, last_end), min(end, last_end)
+            end = max(end, start)
         claims.append(
             Claim(
                 text=text,

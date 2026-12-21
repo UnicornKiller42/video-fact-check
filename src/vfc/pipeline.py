@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -369,6 +370,9 @@ def run(
     # Pick the search backend before the slow download and transcription,
     # so a missing search key is reported straight away.
     backend = resolve_search(search_choice)
+    # Likewise an output folder that cannot be written, which would
+    # otherwise fail only after every paid call has been made.
+    _check_out_dir(out_dir)
 
     transcript = cache.get("transcript", transcript_key)
     if transcript is None:
@@ -462,10 +466,58 @@ def run(
     return report
 
 
+def _out_dir_error(out_dir: Path, exc: OSError) -> SystemExit:
+    reason = exc.strerror or str(exc)
+    return SystemExit(f"Cannot write reports to {out_dir}: {reason}")
+
+
+def _check_out_dir(out_dir: Path) -> None:
+    if out_dir.exists() and not out_dir.is_dir():
+        raise SystemExit(f"Cannot write reports to {out_dir}: it is a file, not a folder")
+    # Nothing is created here: a run that fails later, such as on a
+    # mistyped input file, must not leave an empty folder behind.
+    # write_report makes the folder; this checks the nearest existing one.
+    existing = out_dir.absolute()
+    while not existing.exists() and existing != existing.parent:
+        existing = existing.parent
+    if not existing.is_dir():
+        raise SystemExit(f"Cannot write reports to {out_dir}: Not a directory")
+    if not os.access(existing, os.W_OK | os.X_OK):
+        raise SystemExit(f"Cannot write reports to {out_dir}: Permission denied")
+
+
 def write_report(report: dict, out_dir: Path) -> None:
+    try:
+        _write_report(report, out_dir)
+    except OSError as exc:
+        raise _out_dir_error(out_dir, exc) from None
+
+
+def _write_report(report: dict, out_dir: Path) -> None:
+    """Write all three reports, or none of them.
+
+    Each file goes to a temporary name in the same folder first and is moved
+    into place only once all of them are written, so a failure or Ctrl-C never
+    leaves a new report next to older ones from a previous run.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "report.html").write_text(render_html(report), encoding="utf-8")
-    (out_dir / "report.md").write_text(render_markdown(report), encoding="utf-8")
-    (out_dir / "report.json").write_text(
-        json.dumps(render_json(report), indent=2), encoding="utf-8"
-    )
+    texts = {
+        "report.html": lambda: render_html(report),
+        "report.md": lambda: render_markdown(report),
+        "report.json": lambda: json.dumps(render_json(report), indent=2),
+    }
+    written: list[tuple[Path, Path]] = []
+    try:
+        for name, text in texts.items():
+            tmp = out_dir / f".{name}.{os.getpid()}.tmp"
+            written.append((tmp, out_dir / name))
+            tmp.write_text(text(), encoding="utf-8")
+        for tmp, final in written:
+            os.replace(tmp, final)
+    except BaseException:
+        for tmp, _ in written:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise

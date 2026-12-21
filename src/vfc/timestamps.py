@@ -142,4 +142,69 @@ def span_bounds(
                 return bounds
             if best is None or abs(bounds[0] - near) < abs(best[0] - near):
                 best = bounds
+    if best is None and any(_unspaced(ch) for ch in span):
+        return _unspaced_bounds(words, span, near)
+    return best
+
+
+# Scripts written without spaces between words. Whisper splits them into
+# words of its own choosing ("阿波罗", "11", "号"), so a quoted span is one
+# "word" that never equals a run of them.
+_UNSPACED_NAMES = ("THAI ", "LAO ", "KHMER ", "MYANMAR ")
+
+
+def _unspaced(char: str) -> bool:
+    if unicodedata.east_asian_width(char) in ("W", "F"):
+        return not unicodedata.name(char, "").startswith("HANGUL")
+    return unicodedata.name(char, "").startswith(_UNSPACED_NAMES)
+
+
+def _letters(pieces: list[str]) -> tuple[str, list[int]]:
+    """The pieces joined without spaces or punctuation, compared like _norm.
+
+    Also returns, for each letter kept, the index of the piece it came from.
+    A decimal point between digits and a percent sign are kept: "3.5亿" is
+    not "35亿" and "5%" is not "5". They are judged on the joined text, since
+    Whisper may give "3", "." and "5" as three words.
+    """
+    text = ""
+    owner: list[int] = []
+    for index, piece in enumerate(pieces):
+        piece = unicodedata.normalize("NFKC", piece).translate(_CHAR_MAP).casefold()
+        text += piece
+        owner.extend([index] * len(piece))
+    kept = []
+    kept_owner: list[int] = []
+    for at, ch in enumerate(text):
+        if ch.isspace():
+            continue
+        if unicodedata.category(ch).startswith("P") and not (
+            ch == "%"
+            or (ch == "." and 0 < at < len(text) - 1
+                and text[at - 1].isdigit() and text[at + 1].isdigit())
+        ):
+            continue
+        kept.append(ch)
+        kept_owner.append(owner[at])
+    return "".join(kept), kept_owner
+
+
+def _unspaced_bounds(
+    words: list[dict[str, Any]], span: str, near: float | None
+) -> tuple[float, float] | None:
+    """span_bounds for Chinese, Japanese or Thai: match letter by letter."""
+    target, _ = _letters([span])
+    if not target:
+        return None
+    joined, owner = _letters([str(word.get("word", "")) for word in words])
+    best: tuple[float, float] | None = None
+    at = joined.find(target)
+    while at != -1:
+        first, last = words[owner[at]], words[owner[at + len(target) - 1]]
+        bounds = float(first["start"]), float(last["end"])
+        if near is None:
+            return bounds
+        if best is None or abs(bounds[0] - near) < abs(best[0] - near):
+            best = bounds
+        at = joined.find(target, at + 1)
     return best
