@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 from vfc import __version__
@@ -11,6 +12,7 @@ from vfc.display import show_controls
 from vfc.errors import ServiceError
 from vfc.pipeline import run
 from vfc.report import summary_line
+from vfc.transcribe import normalize_url
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -58,10 +60,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _expand_home(args: argparse.Namespace) -> None:
+    """Turn a leading ~ into the home folder in path arguments.
+
+    A shell does this for unquoted paths, but not for quoted ones or on
+    Windows shells, where vfc would otherwise make a folder named "~".
+    Only ~ is expanded, not $VARS, and a URL input is left as it is.
+    """
+    args.output = os.path.expanduser(args.output)
+    args.cache = os.path.expanduser(args.cache)
+    if normalize_url(args.input) is None:
+        args.input = os.path.expanduser(args.input)
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     if args.max_claims < 1:
         raise SystemExit("--max-claims must be at least 1")
+    _expand_home(args)
     out_dir = Path(args.output)
     try:
         report = run(

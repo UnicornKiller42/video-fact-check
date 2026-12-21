@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from vfc.cache import DiskCache
-from vfc.claims import parse_claims
+from vfc.claims import _field_text, first_json_object, parse_claims
 from vfc.llm import complete, default_model, resolve_provider
 from vfc.quotes import filter_quotes
 from vfc.report import render_html, render_json, render_markdown
@@ -172,11 +172,7 @@ def _extract_json_object(raw: str) -> dict:
     fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
     if fence:
         text = fence.group(1).strip()
-    start = text.find("{")
-    end = text.rfind("}")
-    if start >= 0 and end > start:
-        text = text[start : end + 1]
-    data = json.loads(text)
+    data = first_json_object(text)
     if not isinstance(data, dict):
         raise ValueError("expected JSON object")
     return data
@@ -244,6 +240,13 @@ def _require_claims(raw: str, transcript: dict, max_claims: int) -> None:
         raise ValueError("the model's reply holds no claims")
 
 
+def _verdict_text(value: Any) -> str:
+    """Text from a verdict field; a list of strings is joined, other types give ""."""
+    if isinstance(value, list) and value and all(isinstance(part, str) for part in value):
+        return " ".join(part.strip() for part in value if part.strip())
+    return _field_text(value)
+
+
 def judge_claim(
     provider: str,
     model: str,
@@ -264,7 +267,7 @@ def judge_claim(
             "reasoning": "The model's verdict response could not be parsed.",
             "evidence": [],
         }
-    verdict = str(data.get("verdict") or "unverifiable").strip().lower()
+    verdict = _verdict_text(data.get("verdict")).lower() or "unverifiable"
     if verdict not in VERDICTS:
         verdict = "unverifiable"
     confidence = parse_confidence(data.get("confidence"))
@@ -275,7 +278,7 @@ def judge_claim(
     return {
         "verdict": verdict,
         "confidence": confidence,
-        "reasoning": str(data.get("reasoning") or ""),
+        "reasoning": _verdict_text(data.get("reasoning")),
         "evidence": evidence,
     }
 
@@ -418,11 +421,11 @@ def run(
                 else:
                     cache.set("page", url, page)
             pages[url] = page or ""
-            titles[url] = " ".join(str(hit.get("title") or "").split())
+            titles[url] = " ".join(_verdict_text(hit.get("title")).split())
             passages.append(
                 {
                     "url": url,
-                    "title": hit.get("title") or "",
+                    "title": titles[url],
                     "text": (page or "")[:6000],
                 }
             )

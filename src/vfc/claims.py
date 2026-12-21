@@ -33,18 +33,45 @@ class ClaimsParseError(ValueError):
     """The model's claim list was not readable JSON."""
 
 
+# Where a JSON object can start: "{" then a key or "}". Prose such as "{1}"
+# or "{source}" is skipped without a try.
+_OBJECT_START = re.compile(r'\{\s*["}]')
+_MAX_OBJECT_TRIES = 20
+
+
+def first_json_object(text: str) -> Any:
+    """The first JSON object in text, ignoring prose before or after it.
+
+    A model often adds a note after its JSON, such as "See {source}." Cutting
+    at the last "}" would take that note in and make the reply unreadable.
+    Raises ValueError when no object can be read.
+
+    A reply cut off or broken partway is unreadable: an object nested inside
+    it, or written inside one of its strings, is not the reply. Only a few
+    starts are tried, as each failed try reads up to the length of the text.
+    """
+    decoder = json.JSONDecoder()
+    position = 0
+    for _ in range(_MAX_OBJECT_TRIES):
+        match = _OBJECT_START.search(text, position)
+        if not match:
+            break
+        try:
+            return decoder.raw_decode(text, match.start())[0]
+        except json.JSONDecodeError as exc:
+            if exc.msg.startswith("Unterminated string"):
+                break
+            position = max(match.start() + 1, exc.pos)
+    return json.loads(text)
+
+
 def _extract_json(raw: str) -> dict:
     text = (raw or "").strip()
     fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
     if fence:
         text = fence.group(1)
-    else:
-        start = text.find("{")
-        end = text.rfind("}")
-        if start >= 0 and end > start:
-            text = text[start : end + 1]
     try:
-        data = json.loads(text)
+        data = first_json_object(text)
     except ValueError as exc:
         raise ClaimsParseError("claim response is not valid JSON") from exc
     if not isinstance(data, dict):
