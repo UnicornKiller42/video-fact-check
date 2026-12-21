@@ -65,11 +65,38 @@ def first_json_object(text: str) -> Any:
     return json.loads(text)
 
 
+# Where a list of objects can start. An empty "[]" is not looked for: prose
+# such as "evidence is []" before the real reply would be read as no claims.
+_LIST_START = re.compile(r"\[\s*\{")
+
+
+def _bare_claim_list(text: str) -> list | None:
+    """The reply's claims when it is a list alone, as models often send
+    instead of {"claims": [...]}; None when an object comes first or the
+    list cannot be read."""
+    listed = _LIST_START.search(text)
+    if not listed:
+        return None
+    first_object = _OBJECT_START.search(text)
+    if first_object and first_object.start() < listed.start():
+        return None
+    try:
+        data = json.JSONDecoder().raw_decode(text, listed.start())[0]
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, list) else None
+
+
 def _extract_json(raw: str) -> dict:
     text = (raw or "").strip()
     fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
     if fence:
         text = fence.group(1)
+    # Read as the first object, a bare list gave its first claim, which has
+    # no "claims" key, so every claim was lost.
+    items = _bare_claim_list(text)
+    if items is not None:
+        return {"claims": items}
     try:
         data = first_json_object(text)
     except ValueError as exc:

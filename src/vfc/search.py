@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import ipaddress
 import json
 import os
@@ -112,7 +113,9 @@ def is_fetchable_url(url: str) -> bool:
     """True for http(s) URLs whose host is not localhost or a private,
     loopback, link-local or otherwise non-public IP address.
 
-    IPv4 written short ("127.1") or as one number counts as an address.
+    IPv4 written short ("127.1") or as one number counts as an address, and
+    an IPv6 address that carries an IPv4 one ([64:ff9b::7f00:1], [::127.0.0.1])
+    is judged by the IPv4 address too.
     Host names are not resolved, so a public name that points at a private
     address is not caught here.
     """
@@ -137,7 +140,26 @@ def is_fetchable_url(url: str) -> bool:
             address = ipaddress.IPv4Address(socket.inet_aton(host))
         except OSError:
             return False
+    embedded = _embedded_ipv4(address)
+    if embedded is not None and not (embedded.is_global and not embedded.is_multicast):
+        return False
     return address.is_global and not address.is_multicast
+
+
+# NAT64 addresses carry an IPv4 address in their last 32 bits, and a NAT64
+# gateway connects to it: [64:ff9b::7f00:1] reaches 127.0.0.1.
+_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+# IPv4-compatible addresses (::a.b.c.d) do the same on some stacks.
+_IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+
+
+def _embedded_ipv4(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | None:
+    """The IPv4 address inside a NAT64 or IPv4-compatible IPv6 address, else None."""
+    if address.version == 6 and (address in _NAT64 or address in _IPV4_COMPATIBLE):
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    return None
 
 
 # IPv4 written with fewer than four parts, or with hex or octal parts.
@@ -242,8 +264,48 @@ def _get(
             raw = resp.read(_PAGE_BYTES)
         else:
             raw = resp.read()
-        charset = resp.headers.get_content_charset() or "utf-8"
-        return raw.decode(charset, errors="replace")
+        charset = resp.headers.get_content_charset()
+        if page and not charset:
+            charset = _meta_charset(raw)
+        return raw.decode(_known_charset(charset), errors="replace")
+
+
+# <meta charset="..."> or <meta http-equiv="Content-Type" content="...;
+# charset=...">, which browsers look for in the first 1024 bytes.
+_META_CHARSET = re.compile(
+    rb"<meta[^>]*?charset\s*=\s*[\"']?\s*([A-Za-z0-9._:-]+)", re.IGNORECASE
+)
+
+
+def _meta_charset(raw: bytes) -> str | None:
+    """The charset a page names in its own <meta> tag, for a server that sends none.
+
+    Many German, French and Japanese sites send Windows-1252, Latin-1 or
+    Shift_JIS this way. Read as UTF-8, every accented letter or kana became
+    a replacement mark, and no quote with one in it passed the verbatim check.
+    A <meta> naming UTF-16 or UTF-32 is read as UTF-8, as browsers do: the
+    tag itself could only be found because the bytes are not UTF-16.
+    """
+    match = _META_CHARSET.search(raw[:1024])
+    if not match:
+        return None
+    charset = match.group(1).decode("ascii").lower()
+    return "utf-8" if charset.startswith(("utf-16", "utf-32")) else charset
+
+
+def _known_charset(charset: str | None) -> str:
+    """charset when Python can decode it, else UTF-8.
+
+    A misspelled or made-up name made decode() raise LookupError, and the
+    page was dropped as if it could not be fetched. Latin-1 and ASCII are
+    read as Windows-1252, as browsers do: pages labelled so use its curly
+    quotes and dashes, which Latin-1 reads as control characters.
+    """
+    try:
+        name = codecs.lookup(charset or "utf-8").name
+    except LookupError:
+        return "utf-8"
+    return "cp1252" if name in {"iso8859-1", "ascii"} else name
 
 
 def _post_json(url: str, payload: dict, headers: dict[str, str]) -> dict:

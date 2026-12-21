@@ -158,10 +158,11 @@ def _md_autolink(url: str) -> str:
 
 
 # Characters that turn transcript or page text into raw HTML, entities
-# ("&lt;", "&copy;"), links, images, headings, emphasis, strikethrough or a
-# table ("| a | b |" over "| --- | --- |"). A backslash in front makes
-# Markdown show them as typed.
-_MD_SPECIAL = re.compile(r"([\\`*_\[\]<>&#~|])")
+# ("&lt;", "&copy;"), links, images, headings, emphasis, strikethrough, a
+# table ("| a | b |" over "| --- | --- |") or, on GitHub, math: "$5-$10"
+# shows as "5-" in italics with both dollar signs gone. A backslash in
+# front makes Markdown show them as typed.
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]<>&#~|$])")
 # What makes a line start a block: a list bullet, a heading, a setext
 # underline ("===" or "---"), or the "." or ")" after an ordered-list number.
 _MD_BLOCK_START = re.compile(r"^(?:([-+=])|(\d+)([.)]))")

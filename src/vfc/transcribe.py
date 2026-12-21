@@ -595,6 +595,10 @@ def _faster_whisper(audio: Path) -> dict[str, Any]:
     return {"text": _join_texts(texts), "words": words}
 
 
+def folder_input_message(source: str) -> str:
+    return f"{source} is a folder, not a video or audio file"
+
+
 def prepare_audio(source: str, work: Path) -> Path:
     work.mkdir(parents=True, exist_ok=True)
     url = normalize_url(source)
@@ -603,6 +607,10 @@ def prepare_audio(source: str, work: Path) -> Path:
     path = Path(source)
     if not path.exists():
         raise SystemExit(f"file not found: {source}")
+    # ffmpeg would fail on a folder with an error of its own, and one named
+    # like "talk.wav" would go to Whisper as it is.
+    if path.is_dir():
+        raise SystemExit(folder_input_message(source))
     # A .wav is used as it is, unless its name holds a colon: faster-whisper
     # (PyAV) would read "talk: a.wav" as a protocol and fail with "Protocol
     # not found", so it is copied through ffmpeg, which gets a file: prefix.

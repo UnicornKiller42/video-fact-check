@@ -9,6 +9,7 @@ import re
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from vfc.cache import DiskCache
 from vfc.claims import _field_text, first_json_object, parse_claims, transcript_text
@@ -23,6 +24,7 @@ from vfc.timestamps import youtube_video_id
 from vfc.transcribe import (
     CHUNK_OVERLAP_SECONDS,
     CHUNK_SECONDS,
+    folder_input_message,
     media_duration,
     normalize_url,
     prepare_audio,
@@ -58,13 +60,54 @@ def transcript_cache_key(source: str) -> str:
     """URLs key on themselves; local files on resolved path, size and mtime."""
     url = normalize_url(source)
     if url:
-        return url
+        return _youtube_key(url) or url
     path = Path(source)
     try:
         stat = path.stat()
     except OSError:
         return source
     return f"file:{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}"
+
+
+def _youtube_key(url: str) -> str | None:
+    """A YouTube link without its share, time and playlist parameters.
+
+    The share button adds a new "si=" to every link it gives, and "t=",
+    "feature=" or "list=" do not change the video, so each of them would
+    download and transcribe the same video again. Only "v=" is kept.
+    """
+    video_id = youtube_video_id(url)
+    if not video_id:
+        return None
+    parsed = urlsplit(url)
+    query = f"v={video_id}" if parse_qs(parsed.query).get("v") else ""
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, ""))
+
+
+def transcript_cache_keys(source: str) -> list[str]:
+    """Every key the source's transcript is kept under, its own key first.
+
+    youtu.be, youtube.com, m.youtube.com and /shorts/ links of one video
+    each have a key of their own, so a video run once from a share link and
+    again from the address bar was downloaded and transcribed twice. A
+    YouTube transcript is also kept under the video's watch link, which any
+    form of its link finds. The own key still finds older caches.
+    """
+    key = transcript_cache_key(source)
+    url = normalize_url(source)
+    video_id = youtube_video_id(url) if url else None
+    if not video_id:
+        return [key]
+    shared = f"https://www.youtube.com/watch?v={video_id}"
+    return [key] if shared == key else [key, shared]
+
+
+def _cached_transcript(cache: DiskCache, keys: list[str]) -> Any | None:
+    for key in keys:
+        transcript = cache.get("transcript", key)
+        if transcript is not None:
+            return transcript
+    return None
 
 
 PER_CHUNK_NOTE = "1 call per 10 minutes of audio"
@@ -340,8 +383,8 @@ def run(
         provider_name = llm_provider_name(provider)
         model_name = model or default_model(provider_name)
 
-    transcript_key = transcript_cache_key(source)
-    cached_transcript = cache.has("transcript", transcript_key)
+    transcript_keys = transcript_cache_keys(source)
+    cached_transcript = _cached_transcript(cache, transcript_keys) is not None
     use_api = bool(env_key("OPENAI_API_KEY"))
     if dry_run:
         # Only a local file's length is probed. Looking up a URL's length
@@ -350,6 +393,8 @@ def run(
         if not cached_transcript and not normalize_url(source) and not Path(source).exists():
             # The same message a real run gives, instead of estimates for nothing.
             raise SystemExit(f"file not found: {source}")
+        if not cached_transcript and not normalize_url(source) and Path(source).is_dir():
+            raise SystemExit(folder_input_message(source))
         if use_api and not cached_transcript and not normalize_url(source):
             audio_seconds = media_duration(Path(source))
         calls = estimate_calls(
@@ -388,14 +433,15 @@ def run(
     # otherwise fail only after every paid call has been made.
     _check_out_dir(out_dir)
 
-    transcript = cache.get("transcript", transcript_key)
+    transcript = _cached_transcript(cache, transcript_keys)
     if transcript is None:
         # A fresh folder per run, so audio left over from another video
         # can never be picked up and cached under this one's key.
         with tempfile.TemporaryDirectory(prefix="vfc-") as work:
             audio = prepare_audio(source, Path(work))
             transcript = transcribe(audio)
-        cache.set("transcript", transcript_key, transcript)
+        for key in transcript_keys:
+            cache.set("transcript", key, transcript)
 
     skipped: list[dict] = []
     # A silent or music-only video has no words to check. Asking the model
