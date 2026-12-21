@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
 import subprocess
 import sys
@@ -18,6 +17,7 @@ from typing import Any
 
 from vfc.display import show_controls
 from vfc.errors import NETWORK_ERRORS, ServiceError, service_error
+from vfc.keys import env_key
 from vfc.timestamps import _norm
 
 WHISPER_SERVICE = "OpenAI Whisper API"
@@ -217,7 +217,7 @@ def download_audio(url: str, dest_dir: Path) -> Path:
 
 
 def transcribe(audio: Path) -> dict[str, Any]:
-    if os.environ.get("OPENAI_API_KEY"):
+    if env_key("OPENAI_API_KEY"):
         return _openai_whisper(audio)
     return _faster_whisper(audio)
 
@@ -551,7 +551,7 @@ def _whisper_request(chunk: Path) -> dict[str, Any]:
         "https://api.openai.com/v1/audio/transcriptions",
         data=body,
         headers={
-            "Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}",
+            "Authorization": f"Bearer {env_key('OPENAI_API_KEY')}",
             "Content-Type": f"multipart/form-data; boundary={boundary}",
         },
         method="POST",

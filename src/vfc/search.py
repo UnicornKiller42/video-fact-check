@@ -14,6 +14,7 @@ from html import unescape as html_unescape
 from html.parser import HTMLParser
 
 from vfc.errors import NETWORK_ERRORS, service_error
+from vfc.keys import env_key
 
 _SEARCH_NAMES = {
     "tavily": "Tavily search",
@@ -72,18 +73,18 @@ def resolve_search(choice: str | None = None) -> str:
     if picked == "duckduckgo":
         return "duckduckgo"
     if picked == "tavily":
-        if not os.environ.get("TAVILY_API_KEY"):
+        if not env_key("TAVILY_API_KEY"):
             raise SystemExit("TAVILY_API_KEY is not set.")
         return "tavily"
     if picked == "brave":
-        if not (os.environ.get("BRAVE_API_KEY") or os.environ.get("BRAVE_SEARCH_API_KEY")):
+        if not (env_key("BRAVE_API_KEY") or env_key("BRAVE_SEARCH_API_KEY")):
             raise SystemExit("BRAVE_API_KEY is not set.")
         return "brave"
     if picked:
         raise SystemExit("search must be tavily, brave, or duckduckgo")
-    if os.environ.get("TAVILY_API_KEY"):
+    if env_key("TAVILY_API_KEY"):
         return "tavily"
-    if os.environ.get("BRAVE_API_KEY") or os.environ.get("BRAVE_SEARCH_API_KEY"):
+    if env_key("BRAVE_API_KEY") or env_key("BRAVE_SEARCH_API_KEY"):
         return "brave"
     if os.environ.get("VFC_ALLOW_DDG") == "1":
         return "duckduckgo"
@@ -226,7 +227,7 @@ def _post_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
 def _tavily(query: str, limit: int) -> list[dict[str, str]]:
     body = _post_json(
         "https://api.tavily.com/search",
-        {"api_key": os.environ["TAVILY_API_KEY"], "query": query, "max_results": limit},
+        {"api_key": env_key("TAVILY_API_KEY"), "query": query, "max_results": limit},
         {"Content-Type": "application/json"},
     )
     results = []
@@ -242,7 +243,7 @@ def _tavily(query: str, limit: int) -> list[dict[str, str]]:
 
 
 def _brave(query: str, limit: int) -> list[dict[str, str]]:
-    key = os.environ.get("BRAVE_API_KEY") or os.environ.get("BRAVE_SEARCH_API_KEY")
+    key = env_key("BRAVE_API_KEY") or env_key("BRAVE_SEARCH_API_KEY")
     url = "https://api.search.brave.com/res/v1/web/search?" + urllib.parse.urlencode(
         {"q": query, "count": str(limit)}
     )

@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from vfc.cache import DiskCache
-from vfc.claims import _field_text, first_json_object, parse_claims
-from vfc.llm import complete, default_model, resolve_provider
+from vfc.claims import _field_text, first_json_object, parse_claims, transcript_text
+from vfc.keys import env_key
+from vfc.llm import complete, default_model, missing_key, resolve_provider
+from vfc.llm import provider_name as llm_provider_name
 from vfc.quotes import filter_quotes
 from vfc.report import render_html, render_json, render_markdown
 from vfc.search import fetch_page, is_fetchable_url, resolve_search, search
@@ -333,12 +335,13 @@ def run(
         provider_name = resolve_provider(provider)
         model_name = model or default_model(provider_name)
     elif provider:
-        provider_name = resolve_provider(provider)
+        # A dry run needs no keys, so a missing one is shown, not an error.
+        provider_name = llm_provider_name(provider)
         model_name = model or default_model(provider_name)
 
     transcript_key = transcript_cache_key(source)
     cached_transcript = cache.has("transcript", transcript_key)
-    use_api = bool(os.environ.get("OPENAI_API_KEY"))
+    use_api = bool(env_key("OPENAI_API_KEY"))
     if dry_run:
         # Only a local file's length is probed. Looking up a URL's length
         # would need the network, so its count stays a rate.
@@ -364,6 +367,8 @@ def run(
         for name, count in calls.items():
             print(f"  {name}: {count}")
         shown_model = model_name
+        if provider_name and missing_key(provider_name):
+            shown_model = f"{shown_model} (needs {missing_key(provider_name)})"
         if shown_model is None:
             # Name the model a real run would pick, so a set key is not
             # reported as missing.
@@ -391,16 +396,23 @@ def run(
             transcript = transcribe(audio)
         cache.set("transcript", transcript_key, transcript)
 
-    raw_claims = cached_complete(
-        cache,
-        provider_name,
-        model_name,
-        CLAIM_SYSTEM,
-        claim_request(transcript, max_claims),
-        check=lambda raw: _require_claims(raw, transcript, max_claims),
-    )
     skipped: list[dict] = []
-    claims = parse_claims(raw_claims, transcript, max_claims=max_claims, skipped=skipped)
+    # A silent or music-only video has no words to check. Asking the model
+    # anyway costs a call on every run, as a reply without claims is not
+    # cached, and any claims it makes up would be listed as left out.
+    no_speech = not transcript_text(transcript).strip()
+    if no_speech:
+        claims = []
+    else:
+        raw_claims = cached_complete(
+            cache,
+            provider_name,
+            model_name,
+            CLAIM_SYSTEM,
+            claim_request(transcript, max_claims),
+            check=lambda raw: _require_claims(raw, transcript, max_claims),
+        )
+        claims = parse_claims(raw_claims, transcript, max_claims=max_claims, skipped=skipped)
     judged: list[dict] = []
     for claim in claims:
         query = claim.text
@@ -479,6 +491,8 @@ def run(
         # Claims the model listed that were left out, each with its reason.
         "skipped_claims": skipped,
     }
+    if no_speech:
+        report["no_speech"] = True
     write_report(report, out_dir)
     return report
 

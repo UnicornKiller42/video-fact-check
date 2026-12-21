@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 import urllib.request
 from typing import Any
 
 from vfc.errors import NETWORK_ERRORS, ServiceError, service_error
+from vfc.keys import env_key
 
 __all__ = ["ServiceError", "complete", "default_model", "resolve_provider"]
 
@@ -20,15 +20,34 @@ _ANTHROPIC_MAX_TOKENS = 16000
 _ANTHROPIC_NO_EFFORT = ("claude-haiku-4-5",)
 
 
+_KEY_NAMES = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+
+
+def provider_name(explicit: str) -> str:
+    name = explicit.lower()
+    if name not in _KEY_NAMES:
+        raise SystemExit("provider must be openai or anthropic")
+    return name
+
+
+def missing_key(provider: str) -> str | None:
+    """The name of the provider's key when it is not set, else None."""
+    key = _KEY_NAMES.get(provider)
+    return key if key and not env_key(key) else None
+
+
 def resolve_provider(explicit: str | None) -> str:
     if explicit:
-        name = explicit.lower()
-        if name not in {"openai", "anthropic"}:
-            raise SystemExit("provider must be openai or anthropic")
+        name = provider_name(explicit)
+        # Checked here, before the download and transcription, rather than
+        # at the first model call after them.
+        missing = missing_key(name)
+        if missing:
+            raise SystemExit(f"--provider {name} needs {missing}, which is not set.")
         return name
-    if os.environ.get("OPENAI_API_KEY"):
+    if env_key("OPENAI_API_KEY"):
         return "openai"
-    if os.environ.get("ANTHROPIC_API_KEY"):
+    if env_key("ANTHROPIC_API_KEY"):
         return "anthropic"
     raise SystemExit(
         "Set OPENAI_API_KEY or ANTHROPIC_API_KEY to extract and judge claims."
@@ -77,7 +96,7 @@ def _post(url: str, payload: dict, headers: dict[str, str]) -> dict[str, Any]:
 
 
 def _openai(model: str, system: str, user: str) -> str:
-    key = os.environ.get("OPENAI_API_KEY")
+    key = env_key("OPENAI_API_KEY")
     if not key:
         raise SystemExit("OPENAI_API_KEY is not set")
     body = _post(
@@ -108,7 +127,7 @@ def _openai(model: str, system: str, user: str) -> str:
 
 
 def _anthropic(model: str, system: str, user: str) -> str:
-    key = os.environ.get("ANTHROPIC_API_KEY")
+    key = env_key("ANTHROPIC_API_KEY")
     if not key:
         raise SystemExit("ANTHROPIC_API_KEY is not set")
     body = _post(

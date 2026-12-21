@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from pathlib import Path
 
 from vfc import __version__
@@ -96,6 +97,11 @@ def main(argv: list[str] | None = None) -> None:
         ) from None
     except ServiceError as exc:
         raise SystemExit(str(exc)) from None
+    except KeyboardInterrupt:
+        # Python would print a traceback through the download, transcription
+        # or HTTP code. Status 130 is what shells report for Ctrl-C.
+        print("Stopped by Ctrl-C.", file=sys.stderr)
+        raise SystemExit(130) from None
     if args.dry_run:
         return
     # Say what was found and where, so a finished run is not silent.

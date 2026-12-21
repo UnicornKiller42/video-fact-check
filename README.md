@@ -24,7 +24,7 @@ vfc "https://www.youtube.com/watch?v=VIDEO_ID" -o report
 vfc path/to/clip.mp4 --max-claims 5 --model gpt-6-luna
 ```
 
-Outputs `report/report.html`, `report/report.md`, and `report/report.json`. When the run finishes, vfc prints how many claims it checked with the count for each verdict, for example `Checked 4 claims: 1 supported, 1 contradicted, 0 misleading, 2 unverifiable.`, or `No checkable claims found.` when there were none, and the path of the HTML report. The three files are written together: if one cannot be written, or you press Ctrl-C while they are written, the reports from an earlier run stay as they were. An `-o` path that is a file or a folder you cannot write to stops the run with one line before anything is transcribed. A `--cache` path that is a file or cannot be created stops even a dry run the same way. A leading `~` in the input file, `-o` and `--cache` is read as your home folder, even when quoted.
+Outputs `report/report.html`, `report/report.md`, and `report/report.json`. When the run finishes, vfc prints how many claims it checked with the count for each verdict, for example `Checked 4 claims: 1 supported, 1 contradicted, 0 misleading, 2 unverifiable.`, or `No checkable claims found.` when there were none, and the path of the HTML report. A video with no speech in its transcript is not sent to the model: the summary and reports say `No speech found in the audio, so no claims were checked.`, and `report.json` has `"no_speech": true`. The three files are written together: if one cannot be written, or you press Ctrl-C while they are written, the reports from an earlier run stay as they were. Ctrl-C at any point ends the run with `Stopped by Ctrl-C.` and exit status 130. An `-o` path that is a file or a folder you cannot write to stops the run with one line before anything is transcribed. A `--cache` path that is a file or cannot be created stops even a dry run the same way. A leading `~` in the input file, `-o` and `--cache` is read as your home folder, even when quoted.
 
 | Option | Default |
 | --- | --- |
@@ -54,7 +54,7 @@ Each Whisper upload runs two seconds into the next ten minutes, so a word said a
 | `TAVILY_API_KEY` | Web search (preferred when set) |
 | `BRAVE_API_KEY` or `BRAVE_SEARCH_API_KEY` | Web search when Tavily is unset |
 
-With no OpenAI key, transcription uses local `faster-whisper` (`pip install '.[local]'`). Claim extraction and verdicts always need `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Choose the chat model with `--model`.
+With no OpenAI key, transcription uses local `faster-whisper` (`pip install '.[local]'`). Claim extraction and verdicts always need `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Choose the chat model with `--model`. A provider chosen with `--provider` needs its own key: without it a run stops with one line before anything is downloaded or transcribed, and a dry run shows the missing key next to the claim model. Spaces and line breaks around a key, such as the carriage return a key file saved on Windows leaves behind, are dropped, and a key that is only spaces counts as unset.
 
 Search uses Tavily when `TAVILY_API_KEY` is set, otherwise Brave when `BRAVE_API_KEY` or `BRAVE_SEARCH_API_KEY` is set. DuckDuckGo is not used unless you pass `--search duckduckgo` or set `VFC_ALLOW_DDG=1`. DuckDuckGo search reads DuckDuckGo's HTML results page. This is an unofficial method, not a DuckDuckGo API, it is subject to DuckDuckGo's terms of use, and you use it at your own risk.
 

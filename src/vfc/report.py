@@ -28,6 +28,12 @@ VERDICT_COLORS = {
 
 
 NO_SOURCE_NOTE = "No verified source quote."
+NO_SPEECH_NOTE = "No speech found in the audio, so no claims were checked."
+
+
+def no_claims_note(report: dict[str, Any]) -> str:
+    """What the reports say when there are no claims to show."""
+    return NO_SPEECH_NOTE if report.get("no_speech") else "No checkable claims."
 
 
 def verdict_counts(report: dict[str, Any]) -> dict[str, int]:
@@ -89,6 +95,8 @@ def summary_line(report: dict[str, Any]) -> str:
     counts = verdict_counts(report)
     total = sum(counts.values())
     note = skipped_note(report)
+    if not total and report.get("no_speech"):
+        return NO_SPEECH_NOTE
     if not total:
         return " ".join(filter(None, ["No checkable claims found.", note]))
     noun = "claim" if total == 1 else "claims"
@@ -292,7 +300,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append("")
     claims = report.get("claims") or []
     if not claims:
-        lines.append("No checkable claims.")
+        lines.append(no_claims_note(report))
         lines.append("")
         return "\n".join(lines)
     for index, claim in enumerate(claims, start=1):
@@ -375,7 +383,7 @@ def render_html(report: dict[str, Any]) -> str:
             </article>
             """
         )
-    body = "\n".join(rows) or "<p>No checkable claims.</p>"
+    body = "\n".join(rows) or f"<p>{html.escape(no_claims_note(report))}</p>"
     note = skipped_note(report)
     if note:
         groups = skipped_groups(report)
