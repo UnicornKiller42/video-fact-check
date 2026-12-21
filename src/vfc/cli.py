@@ -83,8 +83,52 @@ def _expand_home(args: argparse.Namespace) -> None:
         args.input = os.path.expanduser(args.input)
 
 
+def _print_any_text() -> None:
+    """Let stdout write text its encoding has no letter for.
+
+    Piped to a file, stdout uses the locale's encoding: the ANSI code page
+    on Windows, often ASCII for a service. A "Report:" line with an -o such
+    as "報告", or a dry run with such a --model, then ended in a traceback,
+    after a real run had already paid for every call. Such letters are
+    written as \\u escapes instead, as Python already does on stderr.
+    """
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        try:
+            reconfigure(errors="backslashreplace")
+        except (ValueError, OSError):
+            pass
+
+
+def _quiet_stdout() -> None:
+    """Send the rest of stdout to nowhere once its reader has gone.
+
+    Python flushes stdout once more at exit, and that flush into a closed
+    pipe printed "Exception ignored ... BrokenPipeError" and set status 120.
+    """
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+    except (OSError, ValueError, AttributeError):
+        # No real file behind stdout: replace the object instead.
+        sys.stdout = open(os.devnull, "w")
+
+
 def main(argv: list[str] | None = None) -> None:
+    try:
+        _main(argv)
+        # Lines still in the buffer go out now, so a closed pipe is seen here.
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # `vfc ... | head -1` closes the pipe after the first line. The run
+        # itself is done (reports written, or the dry run counted), so it
+        # ends quietly, as it would had the reader kept reading.
+        _quiet_stdout()
+
+
+def _main(argv: list[str] | None) -> None:
     args = build_parser().parse_args(argv)
+    _print_any_text()
     if args.max_claims < 1:
         raise SystemExit("--max-claims must be at least 1")
     _expand_home(args)
@@ -106,6 +150,12 @@ def main(argv: list[str] | None = None) -> None:
         ) from None
     except ServiceError as exc:
         raise SystemExit(str(exc)) from None
+    except SystemExit as exc:
+        # Messages such as "file not found: <path>" quote the input, -o or
+        # --cache path, where a bidi control could disguise the name.
+        if isinstance(exc.code, str):
+            raise SystemExit(show_controls(exc.code)) from None
+        raise
     except KeyboardInterrupt:
         # Python would print a traceback through the download, transcription
         # or HTTP code. Status 130 is what shells report for Ctrl-C.
@@ -115,7 +165,10 @@ def main(argv: list[str] | None = None) -> None:
         return
     # Say what was found and where, so a finished run is not silent.
     print(show_controls(summary_line(report)))
-    print(f"Report: {out_dir / 'report.html'} (also report.md and report.json)")
+    # The -o path is typed by the user or a script, so an escape code or a
+    # bidi control in it is shown as it is in error messages.
+    report_path = show_controls(str(out_dir / "report.html"))
+    print(f"Report: {report_path} (also report.md and report.json)")
 
 
 if __name__ == "__main__":

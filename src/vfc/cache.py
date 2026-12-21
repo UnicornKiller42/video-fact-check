@@ -5,15 +5,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+from vfc.display import show_controls
 
 
 class DiskCache:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self._write_failed = False
 
     def _path(self, namespace: str, key: str) -> Path:
         digest = hashlib.sha256(f"{namespace}\n{key}".encode()).hexdigest()
@@ -22,13 +26,34 @@ class DiskCache:
         return folder / f"{digest}.json"
 
     def get(self, namespace: str, key: str) -> Any | None:
-        path = self._path(namespace, key)
         try:
+            path = self._path(namespace, key)
             return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError):
             return None
 
     def set(self, namespace: str, key: str, value: Any) -> None:
+        """Keep value, or warn once on stderr when the cache cannot be written.
+
+        A full disk or a cache folder that turned read-only must not end
+        the run: the transcript or reply was already paid for, and the
+        reports can still be written from it.
+        """
+        try:
+            self._set(namespace, key, value)
+        except OSError as exc:
+            if not self._write_failed:
+                self._write_failed = True
+                reason = exc.strerror or str(exc)
+                print(
+                    show_controls(
+                        f"Could not write to cache folder {self.root}: {reason}. "
+                        "The run goes on, but a rerun will pay again for what is not cached."
+                    ),
+                    file=sys.stderr,
+                )
+
+    def _set(self, namespace: str, key: str, value: Any) -> None:
         path = self._path(namespace, key)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
         try:
