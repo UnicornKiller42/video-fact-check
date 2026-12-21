@@ -5,6 +5,8 @@ from __future__ import annotations
 import http.client
 import urllib.error
 
+from vfc.display import show_controls
+
 # What a failed urllib call can raise: URLError and HTTPError are OSErrors,
 # as are timeouts and dropped connections. ValueError covers a reply that
 # is not JSON.
@@ -27,5 +29,5 @@ def service_error(service: str, exc: BaseException) -> ServiceError:
         detail = "the reply was not valid JSON"
     else:
         detail = str(exc) or type(exc).__name__
-    detail = " ".join(detail.split()) or type(exc).__name__
+    detail = show_controls(" ".join(detail.split())) or type(exc).__name__
     return ServiceError(f"The {service} request failed: {detail}")

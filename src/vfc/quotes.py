@@ -74,8 +74,9 @@ def filter_quotes(
     kept: list[dict] = []
     for item in evidence:
         url = item.get("url")
-        quote = item.get("quote") or ""
-        if not isinstance(url, str) or url not in pages:
+        quote = item.get("quote")
+        # The model may give a list or a number as the quote; only text is checked.
+        if not isinstance(url, str) or url not in pages or not isinstance(quote, str):
             continue
         if quote_in_page(quote, pages[url]):
             kept.append(dict(item))

@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from vfc.display import show_controls
 from vfc.errors import NETWORK_ERRORS, ServiceError, service_error
 from vfc.timestamps import _norm
 
@@ -75,7 +76,7 @@ def run_tool(cmd: list[str]) -> str:
         stderr = exc.stderr or b""
         if isinstance(stderr, bytes):
             stderr = stderr.decode("utf-8", errors="replace")
-        lines = [line for line in stderr.splitlines() if line.strip()][-5:]
+        lines = [show_controls(line) for line in stderr.splitlines() if line.strip()][-5:]
         detail = "\n".join(lines) if lines else f"exit status {exc.returncode}"
         raise SystemExit(f"{tool} failed:\n{detail}") from None
     stdout = getattr(result, "stdout", None) or b""

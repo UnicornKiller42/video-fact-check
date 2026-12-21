@@ -90,6 +90,10 @@ def transcript_text(transcript: dict) -> str:
     return " ".join(str(word.get("word", "")) for word in transcript.get("words") or [])
 
 
+def _field_text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
 # Why parse_claims left a claim out; stored as "reason" in skipped_claims.
 SKIP_QUOTE_NOT_FOUND = "quote_not_found"
 SKIP_NO_QUOTE = "no_quote"
@@ -124,8 +128,10 @@ def parse_claims(
         kind = str(item.get("kind") or "").strip().lower()
         if kind == "opinion":
             continue
-        span = str(item.get("transcript_span") or "").strip()
-        text = str(item.get("text") or "").strip()
+        # A list or number is not a quote or a claim: str() would put
+        # "['a', 'b']" in the report, so it counts as missing.
+        span = _field_text(item.get("transcript_span"))
+        text = _field_text(item.get("text"))
         if not span or not text:
             if skipped is not None and (text or span):
                 reason = SKIP_NO_QUOTE if not span else SKIP_NO_TEXT

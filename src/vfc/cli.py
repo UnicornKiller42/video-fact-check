@@ -7,6 +7,7 @@ from pathlib import Path
 
 from vfc import __version__
 from vfc.claims import ClaimsParseError
+from vfc.display import show_controls
 from vfc.errors import ServiceError
 from vfc.pipeline import run
 from vfc.report import summary_line
@@ -82,7 +83,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.dry_run:
         return
     # Say what was found and where, so a finished run is not silent.
-    print(summary_line(report))
+    print(show_controls(summary_line(report)))
     print(f"Report: {out_dir / 'report.html'} (also report.md and report.json)")
 
 

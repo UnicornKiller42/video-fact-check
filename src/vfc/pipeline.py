@@ -318,7 +318,7 @@ def run(
 
     source = normalize_url(source) or source
 
-    cache = DiskCache(cache_dir)
+    cache = _open_cache(cache_dir)
     provider_name = None
     model_name = model
     if not dry_run:
@@ -464,6 +464,17 @@ def run(
     }
     write_report(report, out_dir)
     return report
+
+
+def _open_cache(cache_dir: Path) -> DiskCache:
+    """The cache, or one line saying why its folder cannot be used."""
+    if cache_dir.exists() and not cache_dir.is_dir():
+        raise SystemExit(f"Cannot use cache folder {cache_dir}: it is a file, not a folder")
+    try:
+        return DiskCache(cache_dir)
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        raise SystemExit(f"Cannot use cache folder {cache_dir}: {reason}") from None
 
 
 def _out_dir_error(out_dir: Path, exc: OSError) -> SystemExit:

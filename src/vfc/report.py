@@ -9,6 +9,7 @@ import unicodedata
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from vfc.display import show_controls
 from vfc.timestamps import format_timestamp, is_youtube_video_id, youtube_deep_link
 
 DISCLAIMER = (
@@ -101,6 +102,11 @@ def render_json(report: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _h(value: Any) -> str:
+    """Text for the HTML report: escaped, with hidden controls shown."""
+    return html.escape(show_controls(str(value)))
+
+
 def _is_web_url(url: str) -> bool:
     """True only for http(s) URLs; javascript:, data: and the rest are shown as text."""
     try:
@@ -130,7 +136,7 @@ def _md_code(text: str) -> str:
     spaces, as Markdown shows them anyway: a blank line or a "#" line would end
     the span and let the rest render as headings, tables or raw HTML. Other
     spaces stay, so a path with two spaces in a row can still be copied."""
-    text = re.sub(r"\s*[\r\n]\s*", " ", text)
+    text = show_controls(re.sub(r"\s*[\r\n]\s*", " ", text))
     if "`" not in text:
         return f"`{text}`"
     longest = max(len(run) for run in re.findall(r"`+", text))
@@ -220,10 +226,10 @@ def _md_escape(value: Any) -> str:
         link = _trim_link(match.group(0))
         if not link or link.casefold() in ("www.", "http://", "https://"):
             continue
-        out.append(_MD_SPECIAL.sub(r"\\\1", text[position : match.start()]))
+        out.append(_MD_SPECIAL.sub(r"\\\1", show_controls(text[position : match.start()])))
         out.append(_md_bare_link(link))
         position = match.start() + len(link)
-    out.append(_MD_SPECIAL.sub(r"\\\1", text[position:]))
+    out.append(_MD_SPECIAL.sub(r"\\\1", show_controls(text[position:])))
     return "".join(out)
 
 
@@ -264,7 +270,7 @@ def _md_source(item: dict[str, Any]) -> str:
     parentheses or spaces inside the link.
     """
     url = str(item.get("url") or "")
-    title = _MD_SPECIAL.sub(r"\\\1", _source_title(item))
+    title = _MD_SPECIAL.sub(r"\\\1", show_controls(_source_title(item)))
     if _is_web_url(url):
         return f"[{title}]({_md_autolink(url)})" if title else _md_autolink(url)
     return f"{title} ({_md_code(url)})" if title else _md_code(url)
@@ -346,25 +352,25 @@ def render_html(report: dict[str, Any]) -> str:
         quotes: list[str] = []
         for item in claim.get("evidence") or []:
             url = str(item.get("url") or "")
-            quote = html.escape(str(item.get("quote") or ""))
-            title = html.escape(_source_title(item))
+            quote = _h(item.get("quote") or "")
+            title = _h(_source_title(item))
             if _is_web_url(url):
-                link = f'<a href="{html.escape(url)}">{title or html.escape(url)}</a>'
+                link = f'<a href="{html.escape(url)}">{title or _h(url)}</a>'
             else:
-                link = f"{title} ({html.escape(url)})" if title else html.escape(url)
+                link = f"{title} ({_h(url)})" if title else _h(url)
             quotes.append(f"<blockquote><p>{quote}</p><p>{link}</p></blockquote>")
         quote_html = "".join(quotes) or f"<p class='empty'>{html.escape(NO_SOURCE_NOTE)}</p>"
         rows.append(
             f"""
-            <article class="claim verdict-{html.escape(verdict)}">
+            <article class="claim verdict-{_h(verdict)}">
               <header>
                 <span class="time">{stamp_html}</span>
-                <span class="badge" style="background:{color}">{html.escape(verdict)}</span>
+                <span class="badge" style="background:{color}">{_h(verdict)}</span>
                 <span class="conf">{html.escape(conf)}</span>
               </header>
-              <h2>{html.escape(str(claim.get("text") or ""))}</h2>
-              <p class="span">{html.escape(str(claim.get("transcript_span") or ""))}</p>
-              <p class="why">{html.escape(str(claim.get("reasoning") or ""))}</p>
+              <h2>{_h(claim.get("text") or "")}</h2>
+              <p class="span">{_h(claim.get("transcript_span") or "")}</p>
+              <p class="why">{_h(claim.get("reasoning") or "")}</p>
               {quote_html}
             </article>
             """
@@ -376,11 +382,11 @@ def render_html(report: dict[str, Any]) -> str:
         lists = ""
         for reason, texts in groups:
             if len(groups) > 1:
-                lists += f"<p class='empty'>{html.escape(f'Left out because {reason}:')}</p>"
-            items = "".join(f"<li>{html.escape(text)}</li>" for text in texts)
+                lists += f"<p class='empty'>{_h(f'Left out because {reason}:')}</p>"
+            items = "".join(f"<li>{_h(text)}</li>" for text in texts)
             lists += f"<ul class='empty'>{items}</ul>"
-        body = f"<p class='empty'>{html.escape(note)}</p>{lists}\n" + body
-    title = html.escape(str(report.get("input") or "Fact-check"))
+        body = f"<p class='empty'>{_h(note)}</p>{lists}\n" + body
+    title = _h(report.get("input") or "Fact-check")
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
