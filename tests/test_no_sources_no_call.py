@@ -60,7 +60,8 @@ def test_no_search_results_make_no_verdict_call(monkeypatch, tmp_path):
     assert claim["verdict"] == "unverifiable"
     assert claim["confidence"] == 0.0
     assert claim["evidence"] == []
-    assert claim["reasoning"] == "No source page could be read for this claim."
+    # Nothing was found, so the report must not say pages could not be read.
+    assert claim["reasoning"] == "The search found no pages for this claim."
 
 
 def test_pages_that_all_fail_make_no_verdict_call(monkeypatch, tmp_path):
@@ -68,6 +69,7 @@ def test_pages_that_all_fail_make_no_verdict_call(monkeypatch, tmp_path):
     report, calls = _run(monkeypatch, tmp_path, hits, _fail)
     assert calls == []
     assert report["claims"][0]["verdict"] == "unverifiable"
+    assert report["claims"][0]["reasoning"] == "No source page could be read for this claim."
 
 
 def test_a_readable_page_still_gets_a_verdict_call(monkeypatch, tmp_path):

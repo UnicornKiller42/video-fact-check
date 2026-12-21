@@ -3,7 +3,7 @@
 import json
 
 from vfc.claims import parse_claims
-from vfc.report import render_html, render_markdown, summary_line
+from vfc.report import render_html, render_json, render_markdown, summary_line
 
 TRANSCRIPT = {"text": "In 1969 NASA landed twelve astronauts on the Moon.", "words": []}
 LEFT_OUT = {"text": "People landed on Mars in 1971.", "transcript_span": "landed on Mars"}
@@ -63,3 +63,19 @@ def test_wav_in_a_folder_with_a_colon_is_copied_through_ffmpeg(monkeypatch, tmp_
     assert copied == [wav]
     assert transcribe_mod.prepare_audio(str(plain), work) == plain
     assert copied == [wav]
+
+
+def test_confidence_is_a_fraction_in_markdown_and_json_and_a_percentage_in_html():
+    claim = {
+        "text": "The Moon is 384,400 km away.",
+        "transcript_span": "384,400 km",
+        "start": 1.0,
+        "end": 2.0,
+        "verdict": "supported",
+        "confidence": 0.85,
+        "evidence": [],
+    }
+    report = {"input": "a.mp3", "claims": [claim]}
+    assert "(confidence 0.85)" in render_markdown(report)
+    assert ">85%<" in render_html(report)
+    assert render_json(report)["claims"][0]["confidence"] == 0.85

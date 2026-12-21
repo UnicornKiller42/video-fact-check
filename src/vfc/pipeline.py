@@ -54,6 +54,8 @@ confidence is between 0 and 1.
 
 VERDICTS = {"supported", "contradicted", "misleading", "unverifiable"}
 NO_SOURCES_REASONING = "No source page could be read for this claim."
+# When the search itself found nothing, no page was there to read.
+NO_RESULTS_REASONING = "The search found no pages for this claim."
 
 
 def transcript_cache_key(source: str) -> str:
@@ -538,7 +540,7 @@ def run(
             verdict = {
                 "verdict": "unverifiable",
                 "confidence": 0.0,
-                "reasoning": NO_SOURCES_REASONING,
+                "reasoning": NO_SOURCES_REASONING if hits else NO_RESULTS_REASONING,
                 "evidence": [],
             }
         verified = [

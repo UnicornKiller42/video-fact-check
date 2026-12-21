@@ -24,6 +24,8 @@ from vfc.timestamps import _norm
 
 WHISPER_SERVICE = "OpenAI Whisper API"
 WHISPER_MODEL = "whisper-1"
+# The "local" extra in pyproject.toml; keep the two in step.
+FASTER_WHISPER_REQUIREMENT = "faster-whisper>=1.0.3"
 
 # Oldest yt-dlp without a published advisory; keep in step with pyproject.toml.
 YT_DLP_MIN_VERSION = "2026.07.04"
@@ -610,9 +612,11 @@ def _faster_whisper(audio: Path) -> dict[str, Any]:
     try:
         from faster_whisper import WhisperModel
     except ImportError as exc:
+        # vfc is installed from its source folder, so the extra's own name
+        # would send pip to PyPI. Naming the package works from anywhere.
         raise SystemExit(
             "OPENAI_API_KEY is unset and faster-whisper is not installed. "
-            "Install the local extra: pip install 'video-fact-check[local]'"
+            f"Install it with: pip install '{FASTER_WHISPER_REQUIREMENT}'"
         ) from exc
     model = WhisperModel("base", device="cpu", compute_type="int8")
     segments, _info = model.transcribe(str(audio), word_timestamps=True)

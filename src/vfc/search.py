@@ -76,11 +76,14 @@ def resolve_search(choice: str | None = None) -> str:
         return "duckduckgo"
     if picked == "tavily":
         if not env_key("TAVILY_API_KEY"):
-            raise SystemExit("TAVILY_API_KEY is not set.")
+            raise SystemExit("--search tavily needs TAVILY_API_KEY, which is not set.")
         return "tavily"
     if picked == "brave":
         if not (env_key("BRAVE_API_KEY") or env_key("BRAVE_SEARCH_API_KEY")):
-            raise SystemExit("BRAVE_API_KEY is not set.")
+            # Either name works, so the message gives both, as README.md does.
+            raise SystemExit(
+                "--search brave needs BRAVE_API_KEY or BRAVE_SEARCH_API_KEY; neither is set."
+            )
         return "brave"
     if picked:
         raise SystemExit("search must be tavily, brave, or duckduckgo")
@@ -90,8 +93,9 @@ def resolve_search(choice: str | None = None) -> str:
         return "brave"
     if os.environ.get("VFC_ALLOW_DDG") == "1":
         return "duckduckgo"
+    # Both Brave names work, so both are named, as for --search brave.
     raise SystemExit(
-        "No search key is set. Set TAVILY_API_KEY or BRAVE_API_KEY, "
+        "No search key is set. Set TAVILY_API_KEY, BRAVE_API_KEY or BRAVE_SEARCH_API_KEY, "
         "or opt in to DuckDuckGo HTML search with --search duckduckgo or VFC_ALLOW_DDG=1."
     )
 
