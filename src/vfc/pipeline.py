@@ -51,6 +51,7 @@ confidence is between 0 and 1.
 """
 
 VERDICTS = {"supported", "contradicted", "misleading", "unverifiable"}
+NO_SOURCES_REASONING = "No source page could be read for this claim."
 
 
 def transcript_cache_key(source: str) -> str:
@@ -455,7 +456,17 @@ def run(
                     "text": page[:6000],
                 }
             )
-        verdict = judge_claim(provider_name, model_name, claim.text, passages, cache)
+        if passages:
+            verdict = judge_claim(provider_name, model_name, claim.text, passages, cache)
+        else:
+            # With no page to quote, any verdict would be downgraded below,
+            # so asking the model only costs a call.
+            verdict = {
+                "verdict": "unverifiable",
+                "confidence": 0.0,
+                "reasoning": NO_SOURCES_REASONING,
+                "evidence": [],
+            }
         verified = [
             # The title is the search result's, not the model's: the model
             # could put a trusted name on any page. Other keys it adds are dropped.

@@ -54,7 +54,13 @@ def model(monkeypatch):
     monkeypatch.setattr(pipeline, "complete", fake_complete)
     monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
     monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")
-    monkeypatch.setattr(pipeline, "search", lambda q, limit, backend: [])
+    # Each claim needs a readable page, or no verdict call is made for it.
+    monkeypatch.setattr(
+        pipeline,
+        "search",
+        lambda q, limit, backend: [{"url": "https://example.test/moon", "title": "Moon"}],
+    )
+    monkeypatch.setattr(pipeline, "fetch_page", lambda url: "Twelve astronauts walked on the Moon.")
     return state
 
 
