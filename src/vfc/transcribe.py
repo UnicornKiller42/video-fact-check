@@ -46,13 +46,16 @@ def normalize_url(source: str) -> str | None:
 
     The scheme is matched in any case and lowercased. A YouTube link typed
     without a scheme gets https:// unless a local path by that name exists.
+    Spaces and line breaks around a pasted URL are dropped: kept, they made
+    the input a missing file or lost the report's links to the video.
     """
-    match = _SCHEME.match(source)
+    text = source.strip()
+    match = _SCHEME.match(text)
     if match:
-        return match.group(1).lower() + "://" + source[match.end() :]
-    host = source.split("/", 1)[0].lower()
-    if host in _BARE_YOUTUBE_HOSTS and "/" in source and not Path(source).exists():
-        return "https://" + source
+        return match.group(1).lower() + "://" + text[match.end() :]
+    host = text.split("/", 1)[0].lower()
+    if host in _BARE_YOUTUBE_HOSTS and "/" in text and not Path(source).exists():
+        return "https://" + text
     return None
 
 
@@ -580,12 +583,16 @@ def _faster_whisper(audio: Path) -> dict[str, Any]:
     words = []
     texts = []
     for segment in segments:
-        texts.append(segment.text.strip())
+        text = segment.text.strip()
+        if text:
+            texts.append(text)
         for word in segment.words or []:
             words.append(
                 {"word": word.word.strip(), "start": float(word.start), "end": float(word.end)}
             )
-    return {"text": " ".join(texts), "words": words}
+    # Joined like the API's chunks: no space between two Chinese or
+    # Japanese sentences, where a quote copied across them has none.
+    return {"text": _join_texts(texts), "words": words}
 
 
 def prepare_audio(source: str, work: Path) -> Path:

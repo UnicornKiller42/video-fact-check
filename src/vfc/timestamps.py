@@ -103,8 +103,18 @@ def _norm(token: str) -> str:
     return (stripped or token).casefold()
 
 
+# A hyphen inside a word ("well-known", "1990-1995"). Whisper times such a
+# word as two, "well" and "known" (or "well-" and "known"), so words are
+# compared in parts. A sign in front of a figure ("-5") is not split off.
+_INNER_HYPHEN = re.compile(r"(?<=\w)-(?=\w)")
+
+
+def _parts(token: str) -> list[str]:
+    return _INNER_HYPHEN.split(_norm(token))
+
+
 def _tokens(text: str) -> list[str]:
-    return [_norm(token) for token in text.split()]
+    return [part for token in text.split() for part in _parts(token)]
 
 
 def span_in_text(span: str, text: str) -> bool:
@@ -132,12 +142,18 @@ def span_bounds(
     target = _tokens(span.strip())
     if not target:
         return None
-    tokens = [_norm(str(word.get("word", "")).strip()) for word in words]
+    tokens: list[str] = []
+    owner: list[int] = []
+    for index, word in enumerate(words):
+        parts = _parts(str(word.get("word", "")).strip())
+        tokens.extend(parts)
+        owner.extend([index] * len(parts))
     n = len(target)
     best: tuple[float, float] | None = None
     for i in range(0, len(tokens) - n + 1):
         if tokens[i : i + n] == target:
-            bounds = float(words[i]["start"]), float(words[i + n - 1]["end"])
+            first, last = words[owner[i]], words[owner[i + n - 1]]
+            bounds = float(first["start"]), float(last["end"])
             if near is None:
                 return bounds
             if best is None or abs(bounds[0] - near) < abs(best[0] - near):

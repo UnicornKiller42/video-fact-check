@@ -22,6 +22,19 @@ _SEARCH_NAMES = {
 }
 
 
+# Tags that start a new line or box on the page. Only these put a space
+# between the text on either side: inline tags such as <a>, <b> or <sup>
+# sit inside a word or sentence, so "<a>Berlin</a>, the" is "Berlin, the".
+_BLOCK_TAGS = {
+    "address", "article", "aside", "blockquote", "body", "br", "caption",
+    "dd", "details", "div", "dl", "dt", "figcaption", "figure", "footer",
+    "form", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr",
+    "html", "img", "li", "main", "nav", "ol", "option", "p", "pre",
+    "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead",
+    "title", "tr", "ul",
+}
+
+
 class _TextExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
@@ -31,10 +44,14 @@ class _TextExtractor(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in {"script", "style", "noscript"}:
             self._skip += 1
+        elif tag in _BLOCK_TAGS:
+            self.parts.append(" ")
 
     def handle_endtag(self, tag):
         if tag in {"script", "style", "noscript"} and self._skip:
             self._skip -= 1
+        elif tag in _BLOCK_TAGS:
+            self.parts.append(" ")
 
     def handle_data(self, data):
         if not self._skip:
@@ -42,9 +59,11 @@ class _TextExtractor(HTMLParser):
 
 
 def html_to_text(html: str) -> str:
+    """The page's visible text on one line, words split as a browser shows them."""
     parser = _TextExtractor()
     parser.feed(html)
-    return " ".join(part.strip() for part in parser.parts if part.strip())
+    parser.close()
+    return " ".join("".join(parser.parts).split())
 
 
 def resolve_search(choice: str | None = None) -> str:

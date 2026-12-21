@@ -66,6 +66,11 @@ def transcript_cache_key(source: str) -> str:
 
 PER_CHUNK_NOTE = "1 call per 10 minutes of audio"
 
+# Search results asked for per claim, and the pages with text that are
+# sent to the model. The extra results stand in for pages that fail.
+SEARCH_RESULTS = 5
+SOURCES_PER_CLAIM = 3
+
 
 def estimate_calls(
     *,
@@ -93,7 +98,7 @@ def estimate_calls(
         "transcription_local": 0 if transcript_cached or use_api_transcription else 1,
         "claim_extraction_llm": 1,
         "searches": claims,
-        "page_fetches_max": claims * 3,
+        "page_fetches_max": claims * SEARCH_RESULTS,
         "verdict_llm": claims,
     }
 
@@ -402,13 +407,21 @@ def run(
         # Results from one backend must not answer for another one.
         search_key = f"{backend}\n{query}"
         hits = cache.get("search", search_key)
-        if hits is None:
-            hits = search(query, limit=5, backend=backend)
-            cache.set("search", search_key, hits)
+        if not hits:
+            hits = search(query, limit=SEARCH_RESULTS, backend=backend)
+            # No results is often a rate limit or a passing outage, so it
+            # is not kept: a rerun searches again instead of reusing nothing.
+            if hits:
+                cache.set("search", search_key, hits)
         passages = []
         pages: dict[str, str] = {}
         titles: dict[str, str] = {}
-        for hit in (hits or [])[:3]:
+        # Up to SOURCES_PER_CLAIM pages with text. A result that cannot be
+        # fetched or has no text gives its place to the next one, so a
+        # single blocked site does not leave the claim with fewer sources.
+        for hit in hits or []:
+            if len(passages) >= SOURCES_PER_CLAIM:
+                break
             url = hit.get("url") or ""
             if not is_fetchable_url(url):
                 continue
@@ -417,16 +430,17 @@ def run(
                 try:
                     page = fetch_page(url)
                 except Exception:
-                    page = ""
-                else:
-                    cache.set("page", url, page)
-            pages[url] = page or ""
+                    continue
+                cache.set("page", url, page)
+            if not isinstance(page, str) or not page.strip():
+                continue
+            pages[url] = page
             titles[url] = " ".join(_verdict_text(hit.get("title")).split())
             passages.append(
                 {
                     "url": url,
                     "title": titles[url],
-                    "text": (page or "")[:6000],
+                    "text": page[:6000],
                 }
             )
         verdict = judge_claim(provider_name, model_name, claim.text, passages, cache)
