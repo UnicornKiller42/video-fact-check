@@ -133,8 +133,12 @@ def _stamp_link(report: dict[str, Any], start: float, label: str) -> tuple[str, 
         url = f"https://www.youtube.com/watch?v={video_id}&t={max(0, int(start))}s"
     if not url or not _is_web_url(url):
         return html.escape(label), label
+    # "0:01–0:02" alone does not say where the link goes. The hidden words
+    # come after the range, so the link's name still starts with what is on
+    # screen and voice control users can say "click 0:01".
     return (
-        f'<a href="{html.escape(url)}">{html.escape(label)}</a>',
+        f'<a href="{html.escape(url)}">{html.escape(label)}'
+        f'<span class="visually-hidden">, play in video</span></a>',
         f"[{label}]({url})",
     )
 
@@ -361,6 +365,11 @@ def render_html(report: dict[str, Any]) -> str:
         )
         confidence = claim.get("confidence")
         conf = f"{float(confidence):.0%}" if isinstance(confidence, (int, float)) else "n/a"
+        # A bare "80%" after the verdict says nothing to a screen reader; the
+        # hidden word reads it as "80% confidence" and leaves the look alone.
+        # The verdict badge sits above the claim's heading, so a screen reader
+        # user who jumps from heading to heading never hears it. The heading
+        # says it too, out of sight.
         quotes: list[str] = []
         for item in claim.get("evidence") or []:
             url = str(item.get("url") or "")
@@ -380,9 +389,9 @@ def render_html(report: dict[str, Any]) -> str:
               <header>
                 <span class="time">{stamp_html}</span>
                 <span class="badge" style="background:{color}">{_h(verdict)}</span>
-                <span class="conf">{html.escape(conf)}</span>
+                <span class="conf">{html.escape(conf)}<span class="visually-hidden"> confidence</span></span>
               </header>
-              <h2 dir="auto">{_h(claim.get("text") or "")}</h2>
+              <h2 dir="auto">{_h(claim.get("text") or "")}<span class="visually-hidden"> Verdict: {_h(verdict)}.</span></h2>
               <p class="span" dir="auto">{_h(claim.get("transcript_span") or "")}</p>
               <p class="why" dir="auto">{_h(claim.get("reasoning") or "")}</p>
               {quote_html}
@@ -405,6 +414,8 @@ def render_html(report: dict[str, Any]) -> str:
     # word in a quote has no place to break, and ran past the column so the
     # page scrolled sideways on a phone. overflow-wrap lets it break anywhere;
     # break-word comes first for browsers without "anywhere".
+    # <main> holds the report so screen readers can jump straight to it; the
+    # footer note stays outside. main is a plain block, so the look is unchanged.
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -425,6 +436,8 @@ def render_html(report: dict[str, Any]) -> str:
   h2 {{ font-size: 1.05rem; margin: 0.6rem 0 0.3rem; }}
   .span {{ color: #333; font-size: 0.95rem; }}
   .why {{ font-size: 0.92rem; }}
+  .visually-hidden {{ position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+                     overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }}
   blockquote {{ margin: 0.6rem 0; padding: 0.4rem 0.8rem; border-left: 3px solid #ddd; background: #f6f6f6; }}
   blockquote p {{ margin: 0.3rem 0; }}
   .empty {{ color: #667085; font-size: 0.9rem; }}
@@ -432,10 +445,12 @@ def render_html(report: dict[str, Any]) -> str:
 </style>
 </head>
 <body>
+<main>
 <h1>Fact-check</h1>
 <p class="disclaimer">{html.escape(DISCLAIMER)}</p>
 <p class="meta">Input: {title}</p>
 {body}
+</main>
 <footer>
 Verdicts are model judgments over pages retrieved at run time.
 Quotes are kept only when they appear in the fetched page text.
