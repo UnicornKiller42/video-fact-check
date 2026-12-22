@@ -98,10 +98,12 @@ def ffmpeg_input(path: Path) -> str:
 
     ffmpeg takes "name:" at the start of an input as a protocol, so a file
     called "talk: part 1.mp4" fails with "Protocol not found". The file:
-    prefix makes it read such a name as a plain local file.
+    prefix makes it read such a name as a plain local file. It also keeps a
+    file named "-" from being read as stdin; other names starting with "-"
+    are already read as files after -i.
     """
     text = str(path)
-    return "file:" + text if ":" in text else text
+    return "file:" + text if ":" in text or text == "-" else text
 
 
 def media_duration(path: Path) -> float | None:
@@ -132,6 +134,9 @@ def extract_audio(source: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
         "ffmpeg",
+        # Without it ffmpeg reads stdin as keys: in a `while read` loop it
+        # ate the next names, and a "q" in them cut the audio short.
+        "-nostdin",
         "-y",
         "-i",
         ffmpeg_input(source),
@@ -488,6 +493,7 @@ def _openai_whisper(audio: Path, cache: DiskCache | None = None) -> dict[str, An
         run_tool(
             [
                 "ffmpeg",
+                "-nostdin",
                 "-y",
                 "-i",
                 ffmpeg_input(audio),
