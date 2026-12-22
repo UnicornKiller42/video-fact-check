@@ -174,7 +174,9 @@ def parse_time(value: Any) -> float | None:
             numbers = [float(part) for part in parts]
         except ValueError:
             return None
-        if len(numbers) > 1 and any(number < 0 for number in numbers):
+        # A minus sign anywhere makes the time unreadable: "-0:05" is not
+        # 5 s, though its "-0" part is not below zero as a number.
+        if any(part.strip().startswith("-") for part in parts):
             return None
         seconds = 0.0
         for number in numbers:

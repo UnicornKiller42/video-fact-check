@@ -110,6 +110,10 @@ _INNER_HYPHEN = re.compile(r"(?<=\w)-(?=\w)")
 
 
 def _parts(token: str) -> list[str]:
+    # A lone "—", "-" or "..." is in Whisper's text but not in its timed
+    # words, and an empty timed word is not in the text: neither is a word.
+    if not any(ch.isalnum() for ch in token):
+        return []
     return _INNER_HYPHEN.split(_norm(token))
 
 

@@ -235,9 +235,11 @@ def model_json(data: Any, indent: int | None = None) -> str:
 
 def _extract_json_object(raw: str) -> dict:
     text = (raw or "").strip()
-    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
+    # The block that holds the object, as for claims: the first ``` block
+    # may be a passage the model showed, and a quote may hold "```".
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
     if fence:
-        text = fence.group(1).strip()
+        text = fence.group(1)
     data = first_json_object(text)
     if not isinstance(data, dict):
         raise ValueError("expected JSON object")
@@ -245,7 +247,7 @@ def _extract_json_object(raw: str) -> dict:
 
 
 def parse_confidence(value: Any) -> float:
-    """0..1 from 0.85, "0.85", 85, or "85%"; 0.0 when unreadable."""
+    """0..1 from 0.85, "0.85", "0,85", 85, or "85%"; 0.0 when unreadable."""
     if isinstance(value, bool):
         return 0.0
     percent = False
@@ -254,6 +256,9 @@ def parse_confidence(value: Any) -> float:
         if value.endswith("%"):
             percent = True
             value = value[:-1].strip()
+        # A decimal comma, as in "0,85"; float() reads it as nothing.
+        if re.fullmatch(r"\d+,\d+", value):
+            value = value.replace(",", ".")
     try:
         confidence = float(value or 0)
     except (TypeError, ValueError, OverflowError):
@@ -342,6 +347,9 @@ def judge_claim(
         # The confidence was for a verdict that is not kept ("false" at 0.95).
         confidence = 0.0
     evidence = data.get("evidence") or []
+    # One source is often written as an object, not a list of one.
+    if isinstance(evidence, dict):
+        evidence = [evidence]
     if not isinstance(evidence, list):
         evidence = []
     evidence = [item for item in evidence if isinstance(item, dict)]
