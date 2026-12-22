@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
@@ -652,6 +653,11 @@ def _write_report(report: dict, out_dir: Path) -> None:
             tmp = out_dir / f".{name}.{os.getpid()}.tmp"
             written.append((tmp, out_dir / name))
             tmp.write_text(_utf8_text(text()), encoding="utf-8")
+        # A folder in a report's place makes its os.replace fail. Checked for
+        # all three first, so no report is replaced when one of them cannot be.
+        for _, final in written:
+            if final.is_dir():
+                raise IsADirectoryError(errno.EISDIR, f"{final.name} is a folder, not a file")
         for tmp, final in written:
             os.replace(tmp, final)
     except BaseException:

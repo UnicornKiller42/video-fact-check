@@ -129,3 +129,20 @@ def test_output_folder_under_a_file(tmp_path, calls):
     out = parent / "out"
     assert _main(tmp_path, out) == f"Cannot write reports to {out}: Not a directory"
     assert calls == []
+
+
+def test_folder_named_like_a_report_keeps_previous_reports(tmp_path):
+    # report.html was replaced before os.replace onto the report.md folder
+    # failed, which left a new report.html next to the old report.json.
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "report.html").write_text("old report.html")
+    (out / "report.md").mkdir()
+    (out / "report.json").write_text("old report.json")
+    with pytest.raises(SystemExit) as exc:
+        pipeline.write_report({}, out)
+    assert str(exc.value.code).startswith(f"Cannot write reports to {out}: ")
+    assert "report.md" in str(exc.value.code)
+    assert sorted(p.name for p in out.iterdir()) == ["report.html", "report.json", "report.md"]
+    assert (out / "report.html").read_text() == "old report.html"
+    assert (out / "report.json").read_text() == "old report.json"

@@ -335,12 +335,16 @@ def _known_charset(charset: str | None) -> str:
     A misspelled or made-up name made decode() raise LookupError, and the
     page was dropped as if it could not be fetched. Latin-1 and ASCII are
     read as Windows-1252, as browsers do: pages labelled so use its curly
-    quotes and dashes, which Latin-1 reads as control characters.
+    quotes and dashes, which Latin-1 reads as control characters. A codec
+    that is not a text encoding, such as "base64" or "hex", counts as unknown.
     """
     try:
-        name = codecs.lookup(charset or "utf-8").name
+        info = codecs.lookup(charset or "utf-8")
     except LookupError:
         return "utf-8"
+    if not getattr(info, "_is_text_encoding", True):
+        return "utf-8"
+    name = info.name
     return "cp1252" if name in {"iso8859-1", "ascii"} else name
 
 

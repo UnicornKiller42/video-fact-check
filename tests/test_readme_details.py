@@ -276,3 +276,24 @@ def test_quickstart_install_matches_pyproject():
     (whisper,) = project["optional-dependencies"]["local"]
     assert whisper.startswith("faster-whisper")
     assert "pip install '.[local]'" in quickstart
+
+
+def test_readme_status_0_list_counts_help_version_and_closed_pipe(capsys):
+    from pathlib import Path
+
+    import pytest
+
+    from vfc.cli import main
+
+    for option in ("--help", "--version"):
+        with pytest.raises(SystemExit) as stop:
+            main([option])
+        assert stop.value.code == 0
+    capsys.readouterr()
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "Only a finished run or dry run ends with status 0" not in readme
+    assert (
+        "Status 0 means a finished run or dry run, `--help` or `--version`, "
+        "or output piped into a command that stopped reading early"
+    ) in readme

@@ -70,3 +70,13 @@ def test_latin1_label_reads_curly_quotes_as_browsers_do(monkeypatch):
 def test_utf16_in_meta_is_read_as_utf8(monkeypatch):
     html = '<meta charset="utf-16"><p>Café</p>'
     assert "Café" in _fetch(monkeypatch, html.encode("utf-8"))
+
+
+def test_charset_naming_a_non_text_codec_is_read_as_utf8(monkeypatch):
+    # "base64" or "hex" are Python codecs, but not text encodings: decode()
+    # raised LookupError and the page was dropped as if it could not be fetched.
+    for label in ("base64", "hex", "rot13"):
+        text = _fetch(monkeypatch, "<p>Café</p>".encode("utf-8"), f"text/html; charset={label}")
+        assert text == "Café"
+    html = '<meta charset="zlib"><p>Café</p>'
+    assert "Café" in _fetch(monkeypatch, html.encode("utf-8"))
