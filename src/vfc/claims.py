@@ -98,9 +98,11 @@ def _bare_claim_list(text: str) -> list | None:
     listed = _LIST_START.search(text)
     if not listed:
         return None
-    first_object = _OBJECT_START.search(text)
-    if first_object and first_object.start() < listed.start():
-        return None
+    # A '{"' in prose with no key and colon after it is no object: counted,
+    # it made the list read as its first claim, and every claim was lost.
+    for start in _OBJECT_START.finditer(text, 0, listed.start()):
+        if text[start.end() - 1] == "}" or _has_first_key(text, start):
+            return None
     try:
         data = json.JSONDecoder().raw_decode(text, listed.start())[0]
     except json.JSONDecodeError:
@@ -204,6 +206,10 @@ SKIP_NO_QUOTE = "no_quote"
 SKIP_NO_TIME = "no_time"
 SKIP_NO_TEXT = "no_text"
 
+# Longest time a model's guess may name when no timed word gives the end of
+# the video: a week, longer than any video or recording vfc is run on.
+MAX_MODEL_SECONDS = 7 * 24 * 3600.0
+
 
 def parse_claims(
     raw: str,
@@ -260,6 +266,13 @@ def parse_claims(
             # or the report shows "0:30–0:10" or links past the end.
             if last_end is not None:
                 start, end = min(start, last_end), min(end, last_end)
+            elif start > MAX_MODEL_SECONDS:
+                # No timed words give the video's end, and a start such as
+                # 1e300 was shown as a 300-digit timestamp and deep link.
+                left_out.append({"text": text, "reason": SKIP_NO_TIME})
+                continue
+            if end > MAX_MODEL_SECONDS:
+                end = start
             end = max(end, start)
         claims.append(
             Claim(

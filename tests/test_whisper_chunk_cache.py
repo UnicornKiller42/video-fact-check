@@ -20,7 +20,7 @@ def _fake_ffmpeg(monkeypatch):
     file gives chunks with other bytes.
     """
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         assert cmd[0] == "ffmpeg"
         first = Path(cmd[cmd.index("-i") + 1]).read_bytes()[:1]
         seconds = 2 * transcribe_mod.CHUNK_SECONDS + 30

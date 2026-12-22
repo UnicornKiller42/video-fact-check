@@ -90,7 +90,7 @@ def test_entities_hash_and_tilde_are_escaped(text, heading):
 def _fake_ffmpeg(monkeypatch):
     calls = []
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
 

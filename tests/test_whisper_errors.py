@@ -13,7 +13,7 @@ from vfc.errors import ServiceError
 
 
 def _one_chunk(monkeypatch):
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         import wave
 
         with wave.open(cmd[-1], "wb") as out:

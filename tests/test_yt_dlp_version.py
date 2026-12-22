@@ -13,7 +13,7 @@ def fake_yt_dlp(monkeypatch):
     cmds = []
 
     def install(version_output):
-        def fake_run(cmd, check, capture_output, timeout=None):
+        def fake_run(cmd, check, capture_output, timeout=None, stdin=None):
             cmds.append(cmd)
             if cmd == ["yt-dlp", "--version"]:
                 assert timeout is not None and timeout <= 30

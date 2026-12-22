@@ -110,10 +110,18 @@ MAX_QUERY_CHARS = 400
 MAX_QUERY_WORDS = 50
 
 
+def _plain_word(word: str) -> str:
+    """word without the marks Brave and DuckDuckGo read as operators: a
+    leading "-" leaves out pages with the word ("-40" dropped every page
+    saying 40), and double quotes make an exact phrase."""
+    return word.replace('"', "").lstrip("-")
+
+
 def search_query(text: str) -> str:
     """The claim as a query the search services take: on one line, at most
-    MAX_QUERY_WORDS words and MAX_QUERY_CHARS characters, cut between words."""
-    words = text.split()[:MAX_QUERY_WORDS]
+    MAX_QUERY_WORDS words and MAX_QUERY_CHARS characters, cut between words,
+    with no search operators in it."""
+    words = [word for word in map(_plain_word, text.split()) if word][:MAX_QUERY_WORDS]
     query = ""
     for word in words:
         longer = f"{query} {word}" if query else word
@@ -127,6 +135,10 @@ def search_query(text: str) -> str:
 def search(query: str, limit: int = 5, backend: str | None = None) -> list[dict[str, str]]:
     chosen = resolve_search(backend)
     query = search_query(query)
+    # A claim of only quote marks and dashes leaves nothing to search for,
+    # and Brave and Tavily refuse an empty query with an HTTP error.
+    if not query:
+        return []
     call = {"tavily": _tavily, "brave": _brave}.get(chosen, _duckduckgo)
     try:
         return with_retries(lambda: call(query, limit))
@@ -329,6 +341,13 @@ def _meta_charset(raw: bytes) -> str | None:
     return "utf-8" if charset.startswith(("utf-16", "utf-32")) else charset
 
 
+# Codecs Python counts as text encodings that no web page is written in.
+# They decode without raising, so the check below does not catch them:
+# "punycode" reads ASCII as empty text, the escape codecs read Python
+# string escapes.
+_PYTHON_CODECS = {"punycode", "unicode-escape", "raw-unicode-escape"}
+
+
 def _known_charset(charset: str | None) -> str:
     """charset when Python can decode it, else UTF-8.
 
@@ -336,13 +355,20 @@ def _known_charset(charset: str | None) -> str:
     page was dropped as if it could not be fetched. Latin-1 and ASCII are
     read as Windows-1252, as browsers do: pages labelled so use its curly
     quotes and dashes, which Latin-1 reads as control characters. A codec
-    that is not a text encoding, such as "base64" or "hex", counts as unknown.
+    that is not a text encoding, such as "base64" or "hex", or one that cannot
+    decode a page, such as "undefined", counts as unknown, as does a
+    Python-only codec such as "punycode", which reads a page as empty text.
     """
     try:
         info = codecs.lookup(charset or "utf-8")
     except LookupError:
         return "utf-8"
-    if not getattr(info, "_is_text_encoding", True):
+    if not getattr(info, "_is_text_encoding", True) or info.name in _PYTHON_CODECS:
+        return "utf-8"
+    # "undefined" always raises, and "idna" does with errors="replace".
+    try:
+        b"\xff".decode(info.name, errors="replace")
+    except (UnicodeError, LookupError):
         return "utf-8"
     name = info.name
     return "cp1252" if name in {"iso8859-1", "ascii"} else name
@@ -355,6 +381,16 @@ def _post_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
         return json.loads(resp.read().decode())
 
 
+def _result_items(items) -> list[dict]:
+    """The results in a reply's list that are objects. A null or other value
+    in the list is skipped instead of ending the run."""
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def _text(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
 def _tavily(query: str, limit: int) -> list[dict[str, str]]:
     body = _post_json(
         "https://api.tavily.com/search",
@@ -362,12 +398,12 @@ def _tavily(query: str, limit: int) -> list[dict[str, str]]:
         {"Content-Type": "application/json"},
     )
     results = []
-    for item in body.get("results") or []:
+    for item in _result_items(body.get("results")):
         results.append(
             {
-                "url": item.get("url") or "",
-                "title": item.get("title") or "",
-                "snippet": item.get("content") or "",
+                "url": _text(item.get("url")),
+                "title": _text(item.get("title")),
+                "snippet": _text(item.get("content")),
             }
         )
     return dedupe_results(results, limit)
@@ -381,10 +417,10 @@ def _brave(query: str, limit: int) -> list[dict[str, str]]:
     raw = _get(url, {"Accept": "application/json", "X-Subscription-Token": key or ""})
     body = json.loads(raw)
     results = []
-    for item in (body.get("web") or {}).get("results") or []:
+    for item in _result_items((body.get("web") or {}).get("results")):
         results.append(
             {
-                "url": item.get("url") or "",
+                "url": _text(item.get("url")),
                 "title": _markup_text(item.get("title")),
                 "snippet": _markup_text(item.get("description")),
             }

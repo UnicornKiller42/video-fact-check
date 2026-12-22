@@ -77,7 +77,7 @@ def test_json_report_stays_raw():
 
 
 def test_tool_error_shows_controls(monkeypatch, tmp_path):
-    def failing(cmd, check, capture_output):
+    def failing(cmd, check, capture_output, stdin=None):
         raise subprocess.CalledProcessError(1, cmd, stderr="ERROR: \x1b]0;pwned\x07title " + RLO + "x")
 
     monkeypatch.setattr(transcribe_mod.subprocess, "run", failing)

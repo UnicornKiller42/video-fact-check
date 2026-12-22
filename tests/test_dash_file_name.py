@@ -22,7 +22,7 @@ def test_dash_name_is_not_stdin():
 def test_extract_audio_and_ffprobe_open_the_dash_file(monkeypatch, tmp_path):
     calls = []
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout=b"3.0\n", stderr=b"")
 

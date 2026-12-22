@@ -12,7 +12,7 @@ import vfc.transcribe as transcribe_mod
 def _capture(monkeypatch, stdout=b""):
     calls = []
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr=b"")
 
@@ -50,7 +50,7 @@ def test_colon_wav_is_chunked_with_the_prefix(monkeypatch, tmp_path):
 
     calls = []
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         calls.append(cmd)
         import wave
 

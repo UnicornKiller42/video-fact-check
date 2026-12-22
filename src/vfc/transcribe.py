@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from vfc.cache import DiskCache
-from vfc.display import show_controls
+from vfc.display import show_message, show_path
 from vfc.errors import NETWORK_ERRORS, ServiceError, service_error, with_retries
 from vfc.keys import env_key
 from vfc.timestamps import _norm
@@ -53,19 +53,55 @@ def normalize_url(source: str) -> str | None:
     without a scheme gets https:// unless a local path by that name exists.
     Spaces and line breaks around a pasted URL are dropped: kept, they made
     the input a missing file or lost the report's links to the video.
+    Tabs and line breaks inside a URL are dropped too, as urllib and
+    browsers do: the video ID was read without them, but yt-dlp, the cache
+    key and the report got the URL with them.
     """
     text = source.strip()
     match = _SCHEME.match(text)
     if match:
-        return match.group(1).lower() + "://" + text[match.end() :]
-    host = text.split("/", 1)[0].lower()
+        return match.group(1).lower() + "://" + _drop_breaks(text[match.end() :])
+    host = _drop_breaks(text.split("/", 1)[0]).lower()
     if host in _BARE_YOUTUBE_HOSTS and "/" in text and not Path(source).exists():
-        return "https://" + text
+        return "https://" + _drop_breaks(text)
     return None
+
+
+_BREAKS = str.maketrans("", "", "\t\r\n")
+
+
+def _drop_breaks(text: str) -> str:
+    """text without tabs and line breaks, the ones urllib drops from a URL."""
+    return text.translate(_BREAKS)
+
+
+def backslash_host_message(url: str) -> str | None:
+    """An error when a backslash comes before the URL's path, else None.
+
+    urllib ends the host only at "/", "?" or "#", so it reads the host of
+    "https://evil.com\\@youtube.com/watch?v=abc" as youtube.com. Browsers,
+    and possibly yt-dlp, read the backslash as "/" and the host as
+    evil.com, so the report's links and the transcript's cache key would
+    name a YouTube video while the audio might come from elsewhere.
+    """
+    rest = url.split("://", 1)[1] if "://" in url else url
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    if "\\" not in authority:
+        return None
+    return (
+        "link has a backslash before its path, which browsers, and possibly "
+        f"yt-dlp, read as another host: {url}"
+    )
 
 
 def is_url(source: str) -> bool:
     return normalize_url(source) is not None
+
+
+# Every character str.splitlines ends a line at: besides line feed and
+# carriage return, vertical tab, form feed, U+001C to U+001E, NEL, U+2028
+# and U+2029.
+_LINE_BREAK = re.compile("[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 
 
 def run_tool(cmd: list[str]) -> str:
@@ -75,7 +111,10 @@ def run_tool(cmd: list[str]) -> str:
     """
     tool = cmd[0]
     try:
-        result = subprocess.run(cmd, check=True, capture_output=True)
+        # No tool here reads stdin: files and links are arguments. Left
+        # open, ffprobe or yt-dlp could eat the next names of a
+        # `while read` loop that runs vfc.
+        result = subprocess.run(cmd, check=True, capture_output=True, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         raise SystemExit(
             f"{tool} is not installed or not on PATH. Install it and run vfc again."
@@ -84,7 +123,12 @@ def run_tool(cmd: list[str]) -> str:
         stderr = exc.stderr or b""
         if isinstance(stderr, bytes):
             stderr = stderr.decode("utf-8", errors="replace")
-        lines = [show_controls(line) for line in stderr.splitlines() if line.strip()][-5:]
+        # ffmpeg and ffprobe echo the input path: a line break in it would
+        # start a line that passes for a message of its own.
+        for arg in sorted(map(str, cmd), key=len, reverse=True):
+            if _LINE_BREAK.search(arg):
+                stderr = stderr.replace(arg, show_path(arg))
+        lines = [show_message(line) for line in stderr.splitlines() if line.strip()][-5:]
         detail = "\n".join(lines) if lines else f"exit status {exc.returncode}"
         raise SystemExit(f"{tool} failed:\n{detail}") from None
     stdout = getattr(result, "stdout", None) or b""
@@ -176,6 +220,7 @@ def warn_if_old_yt_dlp() -> None:
             ["yt-dlp", "--version"],
             check=True,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             timeout=_YT_DLP_VERSION_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError):  # includes TimeoutExpired
@@ -196,7 +241,7 @@ def warn_if_old_yt_dlp() -> None:
 
 
 def live_stream_message(url: str) -> str:
-    return f"{show_controls(url)} is a live stream; run vfc on it again once the stream has ended"
+    return f"{show_message(url)} is a live stream; run vfc on it again once the stream has ended"
 
 
 def download_audio(url: str, dest_dir: Path) -> Path:
@@ -205,6 +250,10 @@ def download_audio(url: str, dest_dir: Path) -> Path:
     template = str(dest_dir / "audio.%(ext)s")
     cmd = [
         "yt-dlp",
+        # The user's yt-dlp config could add --write-info-json (whose file
+        # the audio.* glob below would pick up), -k, --no-download,
+        # --download-archive and more that break or change the run.
+        "--ignore-config",
         "-x",
         "--audio-format",
         "wav",
@@ -302,7 +351,9 @@ def _merge_chunks(results: list[tuple[str, list[dict[str, Any]]]]) -> dict[str, 
     last = len(results) - 1
     for index, (text, chunk_words) in enumerate(results):
         high = (index + 1) * CHUNK_SECONDS + CHUNK_OVERLAP_SECONDS / 2
-        if index == last:
+        if index == last or (not results[index + 1][0] and not results[index + 1][1]):
+            # The later chunk heard nothing, so nothing of the overlap will
+            # be kept from it: keep all of it from this one.
             high = math.inf
         if index:
             low = index * CHUNK_SECONDS + CHUNK_OVERLAP_SECONDS / 2
@@ -546,6 +597,18 @@ def _timed_word(word: Any, offset: float) -> dict[str, Any] | None:
     }
 
 
+def timed_words(transcript: Any) -> Any:
+    """The transcript with words whose times are not finite numbers left out.
+
+    A cached transcript is read with json.loads, which turns a bare NaN or
+    Infinity into a float. Its words get the same check as the API's.
+    """
+    if not isinstance(transcript, dict) or not isinstance(transcript.get("words"), list):
+        return transcript
+    timed = [_timed_word(word, 0) for word in transcript["words"]]
+    return {**transcript, "words": [word for word in timed if word is not None]}
+
+
 def _cached_whisper_request(chunk: Path, cache: DiskCache | None) -> dict[str, Any]:
     """_whisper_request(), with each reply kept in the cache as it arrives.
 
@@ -633,16 +696,18 @@ def _faster_whisper(audio: Path) -> dict[str, Any]:
         if text:
             texts.append(text)
         for word in segment.words or []:
-            words.append(
-                {"word": word.word.strip(), "start": float(word.start), "end": float(word.end)}
-            )
+            # Unlike the API's words, these times were taken as they came,
+            # so a NaN or infinite one reached the claims and the reports.
+            timed = _timed_word({"word": word.word, "start": word.start, "end": word.end}, 0)
+            if timed is not None:
+                words.append(timed)
     # Joined like the API's chunks: no space between two Chinese or
     # Japanese sentences, where a quote copied across them has none.
     return {"text": _join_texts(texts), "words": words}
 
 
 def folder_input_message(source: str) -> str:
-    return f"{source} is a folder, not a video or audio file"
+    return f"{show_path(source)} is a folder, not a video or audio file"
 
 
 def prepare_audio(source: str, work: Path) -> Path:
@@ -652,7 +717,7 @@ def prepare_audio(source: str, work: Path) -> Path:
         return download_audio(url, work)
     path = Path(source)
     if not path.exists():
-        raise SystemExit(f"file not found: {source}")
+        raise SystemExit(f"file not found: {show_path(source)}")
     # ffmpeg would fail on a folder with an error of its own, and one named
     # like "talk.wav" would go to Whisper as it is.
     if path.is_dir():

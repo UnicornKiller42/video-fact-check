@@ -40,5 +40,19 @@ def test_text_from_the_video_and_pages_sets_its_own_direction():
 
 def test_the_rest_of_the_page_stays_left_to_right():
     page = render_html(_report())
-    assert '<html lang="en">' in page
+    assert '<html lang="en" dir="ltr">' in page
     assert '<p class="disclaimer">' in page
+
+
+HEBREW_FILE = "שיחה (חלק א).mp4"
+
+
+def test_values_inside_english_sentences_are_isolated():
+    # In "Input: שיחה (חלק א)" the closing ")" took the page's direction and
+    # showed at the far end of the line; <bdi> keeps the value whole.
+    report = _report()
+    report["input"] = HEBREW_FILE
+    report["claims"][0]["evidence"] = [{"url": "notes/" + HEBREW_FILE, "title": ARABIC, "quote": ARABIC}]
+    page = render_html(report)
+    assert f'<p class="meta">Input: <bdi>{HEBREW_FILE}</bdi></p>' in page
+    assert f'<p dir="auto">{ARABIC} (<bdi>notes/{HEBREW_FILE}</bdi>)</p>' in page

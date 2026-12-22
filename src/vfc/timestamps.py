@@ -109,16 +109,34 @@ def _norm(token: str) -> str:
 _INNER_HYPHEN = re.compile(r"(?<=\w)-(?=\w)")
 
 
-def _parts(token: str) -> list[str]:
+# A lone "-", "−" or "–" right before a number is its sign: "is - 40" is
+# not "is 40". A number may follow an opening quote or a currency symbol.
+_SIGN = frozenset("-\u2212\u2013")
+_NUMBER = re.compile(r"[\"'“‘«(\[]*[$£€¥]?\d")
+
+
+def _parts(token: str, next_token: str = "") -> list[str]:
     # A lone "—", "-" or "..." is in Whisper's text but not in its timed
     # words, and an empty timed word is not in the text: neither is a word.
+    # A sign before a number is kept, or a quote could drop it and still
+    # be found in the text.
     if not any(ch.isalnum() for ch in token):
+        if token in _SIGN and _NUMBER.match(unicodedata.normalize("NFKC", next_token)):
+            return ["-"]
         return []
     return _INNER_HYPHEN.split(_norm(token))
 
 
+def _token_parts(tokens: list[str]) -> list[list[str]]:
+    """_parts of each token, given the token after it."""
+    return [
+        _parts(token, tokens[i + 1] if i + 1 < len(tokens) else "")
+        for i, token in enumerate(tokens)
+    ]
+
+
 def _tokens(text: str) -> list[str]:
-    return [part for token in text.split() for part in _parts(token)]
+    return [part for parts in _token_parts(text.split()) for part in parts]
 
 
 def span_in_text(span: str, text: str) -> bool:
@@ -148,8 +166,8 @@ def span_bounds(
         return None
     tokens: list[str] = []
     owner: list[int] = []
-    for index, word in enumerate(words):
-        parts = _parts(str(word.get("word", "")).strip())
+    texts = [str(word.get("word", "")).strip() for word in words]
+    for index, parts in enumerate(_token_parts(texts)):
         tokens.extend(parts)
         owner.extend([index] * len(parts))
     n = len(target)

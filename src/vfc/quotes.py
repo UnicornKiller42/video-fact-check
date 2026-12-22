@@ -55,13 +55,35 @@ def quote_in_page(quote: str, page_text: str) -> bool:
     return any(_whole_word_find(folded, page) for page in pages)
 
 
+# Scripts written without spaces between words: Chinese, Japanese, Thai,
+# Lao, Khmer and Burmese. Any two letters in them may be a word edge.
+_UNSPACED_NAMES = ("THAI ", "LAO ", "KHMER ", "MYANMAR ")
+
+
+def _unspaced(char: str) -> bool:
+    if unicodedata.east_asian_width(char) in ("W", "F"):
+        return not unicodedata.name(char, "").startswith("HANGUL")
+    return unicodedata.name(char, "").startswith(_UNSPACED_NAMES)
+
+
+def _one_word(edge: str, neighbor: str) -> bool:
+    """Whether a quote's first or last letter and the page letter next to it
+    are in one word. In an unspaced script only a number is: "一千三" is not
+    a whole quote of "一千三百万"."""
+    if not edge.isalnum() or not neighbor.isalnum():
+        return False
+    if _unspaced(edge):
+        return edge.isnumeric() and neighbor.isnumeric()
+    return True
+
+
 def _whole_word_find(folded: str, page: str) -> bool:
     # Word-for-word: a hit must not start or end in the middle of a page word.
     start = page.find(folded)
     while start >= 0:
         end = start + len(folded)
-        cut_before = folded[0].isalnum() and start > 0 and page[start - 1].isalnum()
-        cut_after = folded[-1].isalnum() and end < len(page) and page[end].isalnum()
+        cut_before = start > 0 and _one_word(folded[0], page[start - 1])
+        cut_after = end < len(page) and _one_word(folded[-1], page[end])
         if not cut_before and not cut_after:
             return True
         start = page.find(folded, start + 1)

@@ -12,7 +12,7 @@ def search_key(monkeypatch):
 
 
 def _fake_ffprobe(monkeypatch, stdout, calls):
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         calls.append(cmd)
         assert cmd[0] == "ffprobe"
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr=b"")
@@ -48,7 +48,7 @@ def test_media_duration_is_none_when_ffprobe_has_no_answer(monkeypatch, tmp_path
     _fake_ffprobe(monkeypatch, b"N/A\n", [])
     assert transcribe_mod.media_duration(clip) is None
 
-    def missing(cmd, check, capture_output):
+    def missing(cmd, check, capture_output, stdin=None):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
     monkeypatch.setattr(transcribe_mod.subprocess, "run", missing)
@@ -74,7 +74,7 @@ def test_dry_run_counts_one_api_call_per_ten_minute_chunk(
 def test_dry_run_for_a_url_says_calls_scale_with_length(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 
-    def no_tools(cmd, check, capture_output):
+    def no_tools(cmd, check, capture_output, stdin=None):
         raise AssertionError(f"dry run should not run {cmd[0]} for a URL")
 
     monkeypatch.setattr(transcribe_mod.subprocess, "run", no_tools)
@@ -86,7 +86,7 @@ def test_dry_run_for_a_url_says_calls_scale_with_length(monkeypatch, tmp_path, c
 def test_dry_run_with_local_whisper_makes_no_api_calls(monkeypatch, tmp_path):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    def no_tools(cmd, check, capture_output):
+    def no_tools(cmd, check, capture_output, stdin=None):
         raise AssertionError("local transcription needs no duration probe")
 
     monkeypatch.setattr(transcribe_mod.subprocess, "run", no_tools)
@@ -105,7 +105,7 @@ def test_file_name_starting_with_a_dash_is_not_read_as_an_ffprobe_option(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "-report").write_text("video")
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         args = iter(cmd[1:])
         inputs = []
         for arg in args:

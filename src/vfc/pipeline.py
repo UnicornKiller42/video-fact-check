@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import math
 import os
@@ -14,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from vfc.cache import DiskCache
 from vfc.claims import _field_text, first_json_object, parse_claims, transcript_text
+from vfc.display import show_one_line, show_path
 from vfc.keys import env_key
 from vfc.llm import complete, default_model, missing_key, resolve_provider
 from vfc.llm import provider_name as llm_provider_name
@@ -25,10 +27,12 @@ from vfc.timestamps import youtube_video_id
 from vfc.transcribe import (
     CHUNK_OVERLAP_SECONDS,
     CHUNK_SECONDS,
+    backslash_host_message,
     folder_input_message,
     media_duration,
     normalize_url,
     prepare_audio,
+    timed_words,
     transcribe,
 )
 
@@ -94,15 +98,36 @@ def transcript_cache_keys(source: str) -> list[str]:
     each have a key of their own, so a video run once from a share link and
     again from the address bar was downloaded and transcribed twice. A
     YouTube transcript is also kept under the video's watch link, which any
-    form of its link finds. The own key still finds older caches.
+    form of its link finds. A local file is kept under the hash of its
+    bytes as well, which comes first. The own key still finds older caches.
     """
     key = transcript_cache_key(source)
     url = normalize_url(source)
-    video_id = youtube_video_id(url) if url else None
+    if not url:
+        # The path and time in a file's own key change when it is renamed,
+        # moved or copied, which transcribed the same video again.
+        content = _file_content_key(source)
+        return [content, key] if content else [key]
+    video_id = youtube_video_id(url)
     if not video_id:
         return [key]
     shared = f"https://www.youtube.com/watch?v={video_id}"
     return [key] if shared == key else [key, shared]
+
+
+def _file_content_key(source: str) -> str | None:
+    """"file-sha256:" and the hash of a local file's bytes, or None."""
+    path = Path(source)
+    try:
+        if not path.is_file():
+            return None
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(block)
+    except OSError:
+        return None
+    return f"file-sha256:{digest.hexdigest()}"
 
 
 def _cached_transcript(cache: DiskCache, keys: list[str]) -> Any | None:
@@ -111,6 +136,36 @@ def _cached_transcript(cache: DiskCache, keys: list[str]) -> Any | None:
         if transcript is not None:
             return transcript
     return None
+
+
+def _find_transcript(
+    cache: DiskCache, source: str, remember: bool = False
+) -> tuple[Any | None, list[str]]:
+    """The cached transcript, or None, and every key to keep a new one under.
+
+    Hashing reads the whole file, which takes a while for a long video, so a
+    local file's own key is tried first: a rerun of a file that was not
+    moved is found with one stat, as before the hash key came in. With
+    remember, a transcript found by the hash of a moved or copied file is
+    kept under its own key too, so its next rerun needs one stat as well.
+    """
+    own = None
+    if not normalize_url(source):
+        own = transcript_cache_key(source)
+        transcript = cache.get("transcript", own)
+        if transcript is not None:
+            return transcript, [own]
+    keys = transcript_cache_keys(source)
+    transcript = _cached_transcript(cache, keys)
+    if transcript is not None and remember and own is not None:
+        # A transcript cached before word times were checked may hold a
+        # NaN or infinite one, which json.dump writes as bare NaN or
+        # Infinity, not JSON. The copy leaves such words out.
+        transcript = timed_words(transcript)
+        # Only saves time on the next run, so a cache that cannot be
+        # written is passed over without the warning a paid result gets.
+        cache.set("transcript", own, transcript, warn=False)
+    return transcript, keys
 
 
 PER_CHUNK_NOTE = "1 call per 10 minutes of audio"
@@ -398,6 +453,9 @@ def run(
     import os
 
     source = normalize_url(source) or source
+    # Before any cache lookup or download: see backslash_host_message.
+    if normalize_url(source) and (message := backslash_host_message(source)):
+        raise SystemExit(message)
 
     cache = _open_cache(cache_dir)
     provider_name = None
@@ -410,16 +468,15 @@ def run(
         provider_name = llm_provider_name(provider)
         model_name = model or default_model(provider_name)
 
-    transcript_keys = transcript_cache_keys(source)
-    cached_transcript = _cached_transcript(cache, transcript_keys) is not None
     use_api = bool(env_key("OPENAI_API_KEY"))
     if dry_run:
+        cached_transcript = _find_transcript(cache, source)[0] is not None
         # Only a local file's length is probed. Looking up a URL's length
         # would need the network, so its count stays a rate.
         audio_seconds = None
         if not cached_transcript and not normalize_url(source) and not Path(source).exists():
             # The same message a real run gives, instead of estimates for nothing.
-            raise SystemExit(f"file not found: {source}")
+            raise SystemExit(f"file not found: {show_path(source)}")
         if not cached_transcript and not normalize_url(source) and Path(source).is_dir():
             raise SystemExit(folder_input_message(source))
         if use_api and not cached_transcript and not normalize_url(source):
@@ -454,7 +511,10 @@ def run(
             else:
                 shown_model = shown_model or picked
         print(f"  search backend: {backend_name}")
-        print(f"  claim model: {shown_model}")
+        # The name is typed by the user or a script, so an escape code, a
+        # bidi control or a line break in it is shown as it is in the
+        # "Report:" line.
+        print(f"  claim model: {show_one_line(shown_model)}")
         return {"dry_run": True, "estimates": calls}
 
     # Pick the search backend before the slow download and transcription,
@@ -464,7 +524,8 @@ def run(
     # otherwise fail only after every paid call has been made.
     _check_out_dir(out_dir)
 
-    transcript = _cached_transcript(cache, transcript_keys)
+    # Found only now, as hashing a long local file takes a while.
+    transcript, transcript_keys = _find_transcript(cache, source, remember=True)
     if transcript is None:
         # A fresh folder per run, so audio left over from another video
         # can never be picked up and cached under this one's key.
@@ -473,6 +534,8 @@ def run(
             transcript = transcribe(audio, cache=cache)
         for key in transcript_keys:
             cache.set("transcript", key, transcript)
+    else:
+        transcript = timed_words(transcript)
 
     skipped: list[dict] = []
     # A silent or music-only video has no words to check. Asking the model
@@ -596,22 +659,22 @@ def run(
 def _open_cache(cache_dir: Path) -> DiskCache:
     """The cache, or one line saying why its folder cannot be used."""
     if cache_dir.exists() and not cache_dir.is_dir():
-        raise SystemExit(f"Cannot use cache folder {cache_dir}: it is a file, not a folder")
+        raise SystemExit(f"Cannot use cache folder {show_path(cache_dir)}: it is a file, not a folder")
     try:
         return DiskCache(cache_dir)
     except OSError as exc:
         reason = exc.strerror or str(exc)
-        raise SystemExit(f"Cannot use cache folder {cache_dir}: {reason}") from None
+        raise SystemExit(f"Cannot use cache folder {show_path(cache_dir)}: {reason}") from None
 
 
 def _out_dir_error(out_dir: Path, exc: OSError) -> SystemExit:
     reason = exc.strerror or str(exc)
-    return SystemExit(f"Cannot write reports to {out_dir}: {reason}")
+    return SystemExit(f"Cannot write reports to {show_path(out_dir)}: {reason}")
 
 
 def _check_out_dir(out_dir: Path) -> None:
     if out_dir.exists() and not out_dir.is_dir():
-        raise SystemExit(f"Cannot write reports to {out_dir}: it is a file, not a folder")
+        raise SystemExit(f"Cannot write reports to {show_path(out_dir)}: it is a file, not a folder")
     # Nothing is created here: a run that fails later, such as on a
     # mistyped input file, must not leave an empty folder behind.
     # write_report makes the folder; this checks the nearest existing one.
@@ -619,9 +682,9 @@ def _check_out_dir(out_dir: Path) -> None:
     while not existing.exists() and existing != existing.parent:
         existing = existing.parent
     if not existing.is_dir():
-        raise SystemExit(f"Cannot write reports to {out_dir}: Not a directory")
+        raise SystemExit(f"Cannot write reports to {show_path(out_dir)}: Not a directory")
     if not os.access(existing, os.W_OK | os.X_OK):
-        raise SystemExit(f"Cannot write reports to {out_dir}: Permission denied")
+        raise SystemExit(f"Cannot write reports to {show_path(out_dir)}: Permission denied")
 
 
 def write_report(report: dict, out_dir: Path) -> None:
@@ -653,7 +716,11 @@ def _write_report(report: dict, out_dir: Path) -> None:
         "report.html": lambda: render_html(report),
         "report.md": lambda: render_markdown(report),
         # Letters as written, not \u escapes: "Köln", not "K\u00f6ln".
-        "report.json": lambda: json.dumps(render_json(report), indent=2, ensure_ascii=False),
+        # render_json has turned every NaN and infinity into null, so one
+        # that gets through is a bug and stops the run here.
+        "report.json": lambda: json.dumps(
+            render_json(report), indent=2, ensure_ascii=False, allow_nan=False
+        ),
     }
     written: list[tuple[Path, Path]] = []
     try:
@@ -663,8 +730,10 @@ def _write_report(report: dict, out_dir: Path) -> None:
             tmp.write_text(_utf8_text(text()), encoding="utf-8")
         # A folder in a report's place makes its os.replace fail. Checked for
         # all three first, so no report is replaced when one of them cannot be.
+        # A symlink to a folder is not refused: os.replace renames over the
+        # link itself, as it does over a link to a file.
         for _, final in written:
-            if final.is_dir():
+            if final.is_dir() and not final.is_symlink():
                 raise IsADirectoryError(errno.EISDIR, f"{final.name} is a folder, not a file")
         for tmp, final in written:
             os.replace(tmp, final)

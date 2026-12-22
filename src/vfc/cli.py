@@ -9,7 +9,7 @@ from pathlib import Path
 
 from vfc import __version__
 from vfc.claims import ClaimsParseError
-from vfc.display import show_controls
+from vfc.display import show_message, show_path
 from vfc.errors import ServiceError
 from vfc.llm import default_model
 from vfc.pipeline import run
@@ -117,11 +117,28 @@ def _quiet_stdout() -> None:
         sys.stdout = open(os.devnull, "w")
 
 
+def _flush_stdout() -> None:
+    # Under pythonw.exe on Windows there is no stdout: sys.stdout is None,
+    # print() writes nowhere, and a flush would end in AttributeError.
+    if sys.stdout is not None:
+        sys.stdout.flush()
+
+
 def main(argv: list[str] | None = None) -> None:
     try:
         _main(argv)
         # Lines still in the buffer go out now, so a closed pipe is seen here.
-        sys.stdout.flush()
+        _flush_stdout()
+    except SystemExit as exc:
+        # --help and --version end here with status 0 and their text still
+        # in the buffer. Flushed at exit into a closed pipe, it printed
+        # "Exception ignored ... BrokenPipeError" and set status 120.
+        if exc.code in (0, None):
+            try:
+                _flush_stdout()
+            except BrokenPipeError:
+                _quiet_stdout()
+        raise
     except BrokenPipeError:
         # `vfc ... | head -1` closes the pipe after the first line. The run
         # itself is done (reports written, or the dry run counted), so it
@@ -138,6 +155,13 @@ def _main(argv: list[str] | None) -> None:
     # folder ("" is "." to pathlib) and refused as a folder with no name.
     if not args.input.strip():
         raise SystemExit("No input given: pass a video URL or a video or audio file.")
+    # Likewise an empty -o or --cache, as from an unset "$OUT": as "." it
+    # replaced a report.md in the current folder or filled it with cache folders.
+    for flag, value, default in (("-o", args.output, "vfc-out"), ("--cache", args.cache, ".vfc-cache")):
+        if not value.strip():
+            raise SystemExit(
+                f"No folder given for {flag}: pass a folder, or leave {flag} out to use {default}."
+            )
     _expand_home(args)
     out_dir = Path(args.output)
     try:
@@ -161,7 +185,7 @@ def _main(argv: list[str] | None) -> None:
         # Messages such as "file not found: <path>" quote the input, -o or
         # --cache path, where a bidi control could disguise the name.
         if isinstance(exc.code, str):
-            raise SystemExit(show_controls(exc.code)) from None
+            raise SystemExit(show_message(exc.code)) from None
         raise
     except KeyboardInterrupt:
         # Python would print a traceback through the download, transcription
@@ -171,10 +195,10 @@ def _main(argv: list[str] | None) -> None:
     if args.dry_run:
         return
     # Say what was found and where, so a finished run is not silent.
-    print(show_controls(summary_line(report)))
-    # The -o path is typed by the user or a script, so an escape code or a
-    # bidi control in it is shown as it is in error messages.
-    report_path = show_controls(str(out_dir / "report.html"))
+    print(show_message(summary_line(report)))
+    # The -o path is typed by the user or a script, so an escape code, a
+    # bidi control or a line break in it is shown as it is in error messages.
+    report_path = show_path(out_dir / "report.html")
     print(f"Report: {report_path} (also report.md and report.json)")
 
 

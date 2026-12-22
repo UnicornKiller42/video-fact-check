@@ -36,6 +36,29 @@ def test_cache_folder_error_shows_controls(tmp_path):
     )
 
 
+
+def test_line_breaks_in_paths_and_model_name_are_shown_but_reports_keep_them(monkeypatch, tmp_path, capsys):
+    from pathlib import Path
+
+    from vfc.display import show_controls
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert (
+        "The reports keep tabs and line breaks, but in a file or folder path in vfc's "
+        "messages, and in the dry run's model name, they are shown as `[U+0009]`, "
+        "`[U+000A]`, `[U+000D]`, `[U+2028]` and `[U+2029]`, so the text stays on one line."
+    ) in readme
+    missing = tmp_path / "talk\nfake\t.wav"
+    message = _main_error([str(missing), "--cache", str(tmp_path / "c"), "--dry-run"])
+    assert message == f"file not found: {tmp_path}/talk[U+000A]fake[U+0009].wav"
+    for key in ("TAVILY_API_KEY", "BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("VFC_ALLOW_DDG", "1")
+    model = "gpt\r\nx"
+    cli.main(["https://youtu.be/abc", "--dry-run", "--model", model, "--cache", str(tmp_path / "c")])
+    assert "claim model: gpt[U+000D][U+000A]x" in capsys.readouterr().out
+    assert show_controls("a\tb\nc\r") == "a\tb\nc\r"
+
 def test_exit_status_numbers_are_kept(tmp_path):
     with pytest.raises(SystemExit) as exc:
         cli.main(["--max-claims"])

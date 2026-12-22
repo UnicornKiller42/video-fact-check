@@ -11,7 +11,7 @@ def _fake_ffmpeg(monkeypatch, chunk_count, calls):
     It uses 100 frames a second, so the file stays small.
     """
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         calls.append(cmd)
         assert cmd[0] == "ffmpeg"
         seconds = (chunk_count - 1) * transcribe_mod.CHUNK_SECONDS + 30

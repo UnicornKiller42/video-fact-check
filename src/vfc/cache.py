@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from vfc.display import show_controls
+from vfc.display import show_message, show_path
 
 
 class DiskCache:
@@ -32,22 +32,23 @@ class DiskCache:
         except (OSError, UnicodeDecodeError, ValueError):
             return None
 
-    def set(self, namespace: str, key: str, value: Any) -> None:
+    def set(self, namespace: str, key: str, value: Any, warn: bool = True) -> None:
         """Keep value, or warn once on stderr when the cache cannot be written.
 
         A full disk or a cache folder that turned read-only must not end
         the run: the transcript or reply was already paid for, and the
-        reports can still be written from it.
+        reports can still be written from it. With warn=False a failed
+        write is passed over without a word, for a copy that only saves time.
         """
         try:
             self._set(namespace, key, value)
         except OSError as exc:
-            if not self._write_failed:
+            if warn and not self._write_failed:
                 self._write_failed = True
                 reason = exc.strerror or str(exc)
                 print(
-                    show_controls(
-                        f"Could not write to cache folder {self.root}: {reason}. "
+                    show_message(
+                        f"Could not write to cache folder {show_path(self.root)}: {reason}. "
                         "The run goes on, but a rerun will pay again for what is not cached."
                     ),
                     file=sys.stderr,

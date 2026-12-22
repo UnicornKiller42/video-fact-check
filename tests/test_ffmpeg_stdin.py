@@ -20,7 +20,7 @@ import vfc.transcribe as transcribe_mod
 def _ffmpeg_calls(monkeypatch):
     calls = []
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         calls.append(cmd)
         if cmd[0] == "ffmpeg":
             with wave.open(cmd[-1], "wb") as out:

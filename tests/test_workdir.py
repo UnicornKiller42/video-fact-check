@@ -12,7 +12,7 @@ def test_each_url_is_transcribed_from_its_own_download(monkeypatch, tmp_path):
     downloads = {"https://youtu.be/AAA": "wav", "https://youtu.be/BBB": "webm"}
     yt_cmds = []
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         out_dir = None
         if cmd[0] == "yt-dlp":
             yt_cmds.append(cmd)
@@ -69,7 +69,7 @@ def test_video_link_inside_a_playlist_transcribes_only_that_video(monkeypatch, t
     # and cached under the first one's URL.
     url = "https://www.youtube.com/watch?v=AAA&list=PL123"
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         assert cmd[0] == "yt-dlp"
         out = Path(cmd[cmd.index("-o") + 1]).parent / "audio.wav"
         entries = ["AAA"] if "--no-playlist" in cmd else ["AAA", "BBB", "CCC"]
@@ -106,7 +106,7 @@ def test_video_link_inside_a_playlist_transcribes_only_that_video(monkeypatch, t
 def test_playlist_link_downloads_one_video_not_the_whole_list(monkeypatch, tmp_path):
     cmds = []
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         cmds.append(cmd)
         (Path(cmd[cmd.index("-o") + 1]).parent / "audio.wav").write_text("x")
 

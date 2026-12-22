@@ -12,11 +12,11 @@ import vfc.transcribe as transcribe_mod
 SRC = Path(__file__).resolve().parent.parent / "src"
 
 
-def _missing(cmd, check, capture_output):
+def _missing(cmd, check, capture_output, stdin=None):
     raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
 
-def _failing(cmd, check, capture_output):
+def _failing(cmd, check, capture_output, stdin=None):
     stderr = "\n".join(f"line {n}" for n in range(1, 9)).encode()
     raise subprocess.CalledProcessError(1, cmd, output=b"", stderr=stderr)
 

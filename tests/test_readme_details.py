@@ -353,3 +353,136 @@ def test_readme_youtube_link_forms_match_the_ones_that_get_links():
     assert youtube_video_id(f"https://www.youtube-nocookie.com/watch?v={video}") is None
     assert youtube_video_id(f"https://www.youtube-nocookie.com/shorts/{video}") is None
     assert youtube_video_id(f"https://vimeo.com/{video}") is None
+
+
+def _readme_text() -> str:
+    from pathlib import Path
+
+    return " ".join((Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8").split())
+
+
+def test_readme_counts_an_empty_input_as_a_status_1_error(tmp_path):
+    import pytest
+
+    from vfc import cli
+
+    for empty in ("", "  "):
+        with pytest.raises(SystemExit) as exc:
+            cli.main([empty, "--dry-run", "--cache", str(tmp_path / "c")])
+        assert isinstance(exc.value.code, str) and "No input given" in exc.value.code
+    assert not (tmp_path / "c").exists()
+    assert "such as a missing key, an empty input, an input file that is not found" in _readme_text()
+
+
+def test_readme_search_query_drops_operators_and_skips_an_empty_one(monkeypatch):
+    from vfc import search
+
+    assert search.search_query('Yakutsk reaches -40 "degrees"') == "Yakutsk reaches 40 degrees"
+    assert search.search_query("a well-known 3-2 win") == "a well-known 3-2 win"
+
+    def no_call(*_args):
+        raise AssertionError("an empty query was sent")
+
+    monkeypatch.setattr(search, "_duckduckgo", no_call)
+    assert search.search('" - --', backend="duckduckgo") == []
+
+    readme = _readme_text()
+    assert "Each claim is searched as written, cut to" not in readme
+    assert "double quotes and a `-` at the start of a word are dropped" in readme
+    assert "a claim with nothing left to search for is not searched and gets no results" in readme
+
+
+def test_readme_link_trailers_match_the_ones_left_out():
+    from vfc.report import _md_escape
+
+    for end in (".", ",", ":", ";", "!", "?", "'", '"', "`", "*", "_", "~~", "”", "。"):
+        assert "<https://example.org/a>" in _md_escape(f"see https://example.org/a{end} now"), end
+    assert "<https://example.org/~user/a_b>" in _md_escape("https://example.org/~user/a_b")
+    assert "<https://en.wikipedia.org/wiki/Heat_(film)>" in _md_escape(
+        "https://en.wikipedia.org/wiki/Heat_(film))"
+    )
+    assert (
+        "Punctuation right after a link is left out of it: a full stop, comma, colon, "
+        "semicolon, `!`, `?`, quote mark or backtick, the closing `*`, `_` or `~` of emphasis"
+    ) in _readme_text()
+
+
+def test_reports_do_not_say_cached_pages_were_retrieved_at_run_time(monkeypatch, tmp_path):
+    # Nothing in the cache expires, so a rerun builds its verdicts from pages
+    # fetched in an earlier run; the reports and README must not say "at run time".
+    from pathlib import Path
+
+    from vfc import pipeline
+    from vfc.report import DISCLAIMER, FOOTER_LINES
+
+    fetches = []
+
+    def fake_complete(provider, model, system, user):
+        if system == pipeline.CLAIM_SYSTEM:
+            claim = {"text": "NASA landed twelve astronauts.", "transcript_span": "NASA landed"}
+            return json.dumps({"claims": [{**claim, "start": 0.0, "end": 1.0}]})
+        return json.dumps({"verdict": "unverifiable", "confidence": 0, "evidence": []})
+
+    monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: dict(TRANSCRIPT))
+    monkeypatch.setattr(pipeline, "complete", fake_complete)
+    monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
+    monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")
+    monkeypatch.setattr(pipeline, "resolve_search", lambda choice: "fake")
+    monkeypatch.setattr(
+        pipeline, "search", lambda q, limit, backend: [{"url": "https://example.test/a", "title": "A"}]
+    )
+    monkeypatch.setattr(pipeline, "fetch_page", lambda url: fetches.append(url) or "page text")
+    clip = tmp_path / "clip.wav"
+    clip.write_bytes(b"RIFF")
+    for out in ("first", "second"):
+        pipeline.run(
+            str(clip),
+            out_dir=tmp_path / out,
+            cache_dir=tmp_path / "cache",
+            model=None,
+            provider=None,
+            max_claims=1,
+            dry_run=False,
+        )
+    # The second report rests on the page the first run fetched.
+    assert fetches == ["https://example.test/a"]
+    md = (tmp_path / "second" / "report.md").read_text(encoding="utf-8")
+    page = (tmp_path / "second" / "report.html").read_text(encoding="utf-8")
+    for text in (DISCLAIMER, " ".join(FOOTER_LINES)):
+        assert "at run time" not in text
+        assert "an earlier one" in text
+        assert text in md
+    assert "an earlier one" in page
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    disclaimer = readme.split("## Disclaimer", 1)[1].split("##", 1)[0]
+    assert "in an earlier run" in disclaimer
+
+
+def test_readme_says_local_whisper_loads_its_model_from_hugging_face(monkeypatch, tmp_path):
+    import sys
+    import types
+    from pathlib import Path
+
+    from vfc.transcribe import _faster_whisper
+
+    loaded = []
+
+    class WhisperModel:
+        def __init__(self, name, **kwargs):
+            loaded.append(name)
+
+        def transcribe(self, audio, word_timestamps=False):
+            return iter([]), None
+
+    module = types.ModuleType("faster_whisper")
+    module.WhisperModel = WhisperModel
+    monkeypatch.setitem(sys.modules, "faster_whisper", module)
+    _faster_whisper(tmp_path / "clip.wav")
+    # A model size, not a folder: faster-whisper fetches it from Hugging Face.
+    assert loaded == ["base"]
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    keys = readme.split("## Keys", 1)[1].split("\n## ", 1)[0]
+    assert "The audio is then not uploaded" in keys
+    assert "`base` model from Hugging Face" in keys
+    assert "`HF_HUB_OFFLINE=1`" in keys

@@ -12,7 +12,7 @@ DONE = "https://www.youtube.com/watch?v=PAST1"
 def _fake_yt_dlp(live_urls):
     """yt-dlp that records a live stream until it ends unless filtered out."""
 
-    def fake_run(cmd, check, capture_output):
+    def fake_run(cmd, check, capture_output, stdin=None):
         assert cmd[0] == "yt-dlp"
         url = cmd[-1]
         if url in live_urls:
@@ -44,7 +44,7 @@ def test_no_file_for_another_reason_keeps_the_old_message(monkeypatch, tmp_path)
     monkeypatch.setattr(
         transcribe_mod.subprocess,
         "run",
-        lambda cmd, check, capture_output: subprocess.CompletedProcess(cmd, 0, b"", b""),
+        lambda cmd, check, capture_output, stdin=None: subprocess.CompletedProcess(cmd, 0, b"", b""),
     )
     with pytest.raises(SystemExit, match="did not produce an audio file"):
         transcribe_mod.download_audio(DONE, tmp_path)
