@@ -100,6 +100,35 @@ def test_exit_status_is_1_for_an_error_and_2_for_a_bad_option(tmp_path):
     assert status(["clip.mp4", "--max-claims"]) == 2
 
 
+def test_readme_names_every_status_2_case(tmp_path, capsys):
+    """argparse refuses these before vfc runs, with the usage and status 2, not 1."""
+    from pathlib import Path
+
+    import pytest
+
+    from vfc import cli
+
+    cache = ["--cache", str(tmp_path / "c")]
+    for argv in (
+        [],
+        ["clip.mp4", "--search", "bing", "--dry-run", *cache],
+        ["clip.mp4", "--provider", "mistral", "--dry-run", *cache],
+        ["clip.mp4", "--max-claims", "two", "--dry-run", *cache],
+        ["clip.mp4", "--max-claims", "2.5", "--dry-run", *cache],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(argv)
+        assert exc.value.code == 2, argv
+        assert "usage: vfc" in capsys.readouterr().err
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert (
+        "an unknown option, an option without its value, a missing input, "
+        "a `--search` or `--provider` name not in its list, or a `--max-claims` value "
+        "that is not a whole number prints the usage and ends with status 2"
+    ) in " ".join(readme.split())
+
+
 def test_search_default_is_tavily_then_brave_then_duckduckgo_only_when_allowed(monkeypatch):
     import pytest
 
@@ -297,3 +326,30 @@ def test_readme_status_0_list_counts_help_version_and_closed_pipe(capsys):
         "Status 0 means a finished run or dry run, `--help` or `--version`, "
         "or output piped into a command that stopped reading early"
     ) in readme
+
+
+def test_readme_youtube_link_forms_match_the_ones_that_get_links():
+    from pathlib import Path
+
+    from vfc.timestamps import youtube_video_id
+
+    readme = " ".join(
+        (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8").split()
+    )
+    assert (
+        "Watch, shorts, live and embed links from youtube.com, m.youtube.com and "
+        "music.youtube.com work, and so do youtu.be links and embed links from "
+        "youtube-nocookie.com"
+    ) in readme
+    assert "a local video or audio file" in readme
+
+    video = "dQw4w9WgXcQ"
+    for host in ("www.youtube.com", "m.youtube.com", "music.youtube.com"):
+        for path in (f"/watch?v={video}", f"/shorts/{video}", f"/live/{video}", f"/embed/{video}"):
+            assert youtube_video_id(f"https://{host}{path}") == video, (host, path)
+    assert youtube_video_id(f"https://youtu.be/{video}") == video
+    assert youtube_video_id(f"https://www.youtube-nocookie.com/embed/{video}") == video
+    # Named in the README as giving plain timestamps.
+    assert youtube_video_id(f"https://www.youtube-nocookie.com/watch?v={video}") is None
+    assert youtube_video_id(f"https://www.youtube-nocookie.com/shorts/{video}") is None
+    assert youtube_video_id(f"https://vimeo.com/{video}") is None
