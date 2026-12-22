@@ -61,3 +61,20 @@ def test_many_braces_do_not_take_quadratic_time(prefix, filler):
 def test_object_text_inside_a_cut_off_string_is_not_read():
     with pytest.raises(ValueError):
         first_json_object('{"verdict": "supported", "reasoning": "as {\\"a\\": 1} and {} sh')
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        'Each claim starts with {" and ends with "}. Reply: ',
+        'I left a stray {" here, sorry. ',
+        'Keys look like {"text"} or {"start": ...}. ',
+    ],
+)
+def test_unmatched_brace_quote_in_prose_does_not_swallow_the_reply(prose):
+    # The prose "{" read a string up to the reply's first quote and failed
+    # just after it, so the next try started past the reply's own "{".
+    reply = {"claims": [CLAIM]}
+    assert first_json_object(prose + json.dumps(reply)) == reply
+    transcript = json.loads(FIXTURE.read_text())
+    assert [c.text for c in parse_claims(prose + json.dumps(reply), transcript)] == [CLAIM["text"]]

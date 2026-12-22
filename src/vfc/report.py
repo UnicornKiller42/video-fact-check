@@ -195,7 +195,8 @@ _BARE_LINK = re.compile(
     rf"|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@{_EMAIL_LABEL}(?:\.{_EMAIL_LABEL})*\.[A-Za-z]{{2,}}",
     re.IGNORECASE,
 )
-_LINK_TRAILER = ".,;:!?'\"*"
+# A "`" closes a URL a model put in backticks; kept, it linked "...%60".
+_LINK_TRAILER = ".,;:!?'\"*`"
 # Closing brackets outside ASCII and the bracket each one closes: the "）" of
 # "東京（曖昧さ回避）" belongs to the link.
 _UNICODE_CLOSERS = {
@@ -247,7 +248,8 @@ def _md_escape(value: Any) -> str:
     position = 0
     for match in _BARE_LINK.finditer(text):
         link = _trim_link(match.group(0))
-        if not link or link.casefold() in ("www.", "http://", "https://"):
+        # "Awww..." trims to "www", which is no link: as "<www>" it was raw HTML.
+        if not link or link.casefold() in ("www", "www.", "http://", "https://"):
             continue
         out.append(_MD_SPECIAL.sub(r"\\\1", show_controls(text[position : match.start()])))
         out.append(_md_bare_link(link))

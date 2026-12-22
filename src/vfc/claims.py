@@ -61,8 +61,29 @@ def first_json_object(text: str) -> Any:
         except json.JSONDecodeError as exc:
             if exc.msg.startswith("Unterminated string"):
                 break
-            position = max(match.start() + 1, exc.pos)
+            if _has_first_key(text, match):
+                # A real object that broke: what is nested in it is skipped.
+                position = max(match.start() + 1, exc.pos)
+            else:
+                # Prose such as 'a stray {" here': its "string" ran on into
+                # the reply, so the next try starts right after this "{".
+                position = match.start() + 1
     return json.loads(text)
+
+
+_KEY_COLON = re.compile(r"\s*:")
+
+
+def _has_first_key(text: str, match: re.Match) -> bool:
+    """True when the "{" at match is followed by a string and a ":"."""
+    quote = match.end() - 1
+    if text[quote] != '"':
+        return False
+    try:
+        end = json.decoder.scanstring(text, quote + 1)[1]
+    except ValueError:
+        return False
+    return _KEY_COLON.match(text, end) is not None
 
 
 # Where a list of objects can start. An empty "[]" is not looked for: prose

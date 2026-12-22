@@ -134,6 +134,10 @@ def _main(argv: list[str] | None) -> None:
     _print_any_text()
     if args.max_claims < 1:
         raise SystemExit("--max-claims must be at least 1")
+    # An empty input, as from an unset "$URL", would be read as the current
+    # folder ("" is "." to pathlib) and refused as a folder with no name.
+    if not args.input.strip():
+        raise SystemExit("No input given: pass a video URL or a video or audio file.")
     _expand_home(args)
     out_dir = Path(args.output)
     try:
