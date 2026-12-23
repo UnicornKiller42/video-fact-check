@@ -234,11 +234,24 @@ def _is_tracking_param(pair: str) -> bool:
     return name.startswith("utm_") or name in _TRACKING_PARAMS
 
 
+def _path_part(part: str) -> str:
+    """One part of a URL path with its percent escapes written one way.
+
+    "Café", "Caf%C3%A9" and "Caf%c3%a9" are the same part, as are "~" and
+    "%7E": the model often copies a link one way when the search gave it the
+    other. "%2F" stays apart from "/", and bytes that are not UTF-8 are kept.
+    """
+    plain = urllib.parse.unquote(part, errors="surrogateescape")
+    # Marks a path may hold as they are; the quote() call escapes the rest.
+    return urllib.parse.quote(plain, "!$&'()*+,;=:@", None, "surrogateescape")
+
+
 def normalize_url(url: str) -> str:
     """Key for spotting the same page twice: http and https, scheme and host
-    case, a default port, the fragment, a trailing slash and tracking
-    parameters (utm_*, fbclid, gclid, ...) do not matter, nor does the order
-    of differently named parameters; path and the other query parameters do."""
+    case, a default port, the fragment, a trailing slash, percent escapes in
+    the path and tracking parameters (utm_*, fbclid, gclid, ...) do not
+    matter, nor does the order of differently named parameters; path and the
+    other query parameters do."""
     try:
         parsed = urllib.parse.urlsplit(url.strip())
     except ValueError:
@@ -254,7 +267,7 @@ def normalize_url(url: str) -> str:
         netloc = netloc.removesuffix(default_port)
     if scheme == "http":
         scheme = "https"
-    path = parsed.path.rstrip("/")
+    path = "/".join(map(_path_part, parsed.path.split("/"))).rstrip("/")
     pairs = [pair for pair in parsed.query.split("&") if pair and not _is_tracking_param(pair)]
     # Sorted by name only: a stable sort keeps repeated names (?tag=a&tag=b)
     # in their order, which a site may read as a different list.

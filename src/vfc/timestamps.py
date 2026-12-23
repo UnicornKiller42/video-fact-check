@@ -110,6 +110,21 @@ def _norm(token: str) -> str:
 _INNER_HYPHEN = re.compile(r"(?<=\w)-(?=\w)")
 
 
+def _split_hyphens(word: str) -> list[str]:
+    """The word split at inner hyphens, except a minus sign that follows a
+    Chinese or Japanese letter: "气温-40度" is one word, or "40度" would be
+    found in it, but "1990-1995" is two."""
+    parts, start = [], 0
+    for match in _INNER_HYPHEN.finditer(word):
+        at = match.start()
+        if _unspaced(word[at - 1]) and word[at + 1].isdigit():
+            continue
+        parts.append(word[start:at])
+        start = at + 1
+    parts.append(word[start:])
+    return parts
+
+
 # A lone "-", "−" or "–" right before a number is its sign: "is - 40" is
 # not "is 40". A number may follow an opening quote or a currency symbol.
 _SIGN = frozenset("-\u2212\u2013")
@@ -132,7 +147,7 @@ def _parts(token: str, next_token: str = "") -> list[tuple[str, str, str]]:
         if token in _SIGN and _NUMBER.match(unicodedata.normalize("NFKC", next_token)):
             return [("-", "", "")]
         return []
-    parts = [(part, "", "") for part in _INNER_HYPHEN.split(_norm(token))]
+    parts = [(part, "", "") for part in _split_hyphens(_norm(token))]
     before, after = _edge_marks(token)
     parts[0] = (parts[0][0], before, parts[0][2])
     parts[-1] = (parts[-1][0], parts[-1][1], after)
@@ -208,15 +223,18 @@ def _glued_find(span: str, text: str) -> bool:
     word-for-word comparison reads as one word; "Apollo 1" is still not in
     "Apollo 11--", "grew 1" not in "grew 1.5" and "of 5" not in "of 5%"."""
     span, text = _fold(span), _fold(text)
-    if not span:
-        return False
+    return bool(span) and next(_glued_starts(span, text), None) is not None
+
+
+def _glued_starts(span: str, text: str) -> Iterator[int]:
+    """Where the folded span occurs in the folded text, as _glued_find
+    takes it: starting and ending on whole words and figures."""
     at = text.find(span)
     while at != -1:
         end = at + len(span)
         if not (_cut(span, 0, text, at - 1, -1) or _cut(span, -1, text, end, 1)):
-            return True
+            yield at
         at = text.find(span, at + 1)
-    return False
 
 
 def _fold(text: str) -> str:
@@ -232,7 +250,7 @@ def _cut(span: str, edge_at: int, text: str, at: int, step: int) -> bool:
     edge, neighbor = span[edge_at], text[at]
     inner = span[edge_at - step] if len(span) > 1 else ""
     beyond = text[at + step] if 0 <= at + step < len(text) else ""
-    if edge.isalnum() and neighbor.isalnum():
+    if _in_word(edge) and _in_word(neighbor):
         # A Latin word next to Chinese or Japanese letters is a word edge,
         # but a digit next to a digit is one figure.
         return not _unspaced(neighbor) or (edge.isnumeric() and neighbor.isnumeric())
@@ -241,6 +259,12 @@ def _cut(span: str, edge_at: int, text: str, at: int, step: int) -> bool:
         return neighbor in marks or (neighbor in _FIGURE_INNER and beyond.isnumeric())
     # The span ends on the "." of "1.5" or starts on it.
     return edge in _FIGURE_INNER and inner.isnumeric() and neighbor.isnumeric()
+
+
+def _in_word(char: str) -> bool:
+    # A vowel sign or other combining mark belongs to the letter before it:
+    # "कर" is not a whole word of "करोड़", nor is "करो".
+    return char.isalnum() or unicodedata.category(char).startswith("M")
 
 
 @functools.lru_cache(maxsize=4)
@@ -277,7 +301,48 @@ def span_bounds(
                 best = bounds
     if best is None and any(_unspaced(ch) for ch in span):
         return _unspaced_bounds(words, span, near)
+    if best is None:
+        return _glued_bounds(words, texts, span, near)
     return best
+
+
+def _glued_bounds(
+    words: list[dict[str, Any]], texts: tuple[str, ...], span: str, near: float | None
+) -> tuple[float, float] | None:
+    """span_bounds for a quote that ends where a timed word glues the next
+    word on, as in "NASA's" or "so...we": span_in_text keeps such a quote,
+    and without this it was timed by the model's guess, not by its words."""
+    target = _fold(span)
+    if not target:
+        return None
+    joined, owner = _word_folds(texts)
+    best: tuple[float, float] | None = None
+    for at in _glued_starts(target, joined):
+        first, last = words[owner[at]], words[owner[at + len(target) - 1]]
+        bounds = float(first["start"]), float(last["end"])
+        if near is None:
+            return bounds
+        if best is None or abs(bounds[0] - near) < abs(best[0] - near):
+            best = bounds
+    return best
+
+
+@functools.lru_cache(maxsize=4)
+def _word_folds(texts: tuple[str, ...]) -> tuple[str, tuple[int, ...]]:
+    """The timed words folded and joined with spaces, and for each letter
+    the word it came from. Worked out once per transcript, like _word_tokens."""
+    joined: list[str] = []
+    owner: list[int] = []
+    for index, text in enumerate(texts):
+        folded = _fold(text)
+        if not folded:
+            continue
+        if joined:
+            joined.append(" ")
+            owner.append(index)
+        joined.append(folded)
+        owner.extend([index] * len(folded))
+    return "".join(joined), tuple(owner)
 
 
 _Part = tuple[str, str, str]
@@ -334,12 +399,17 @@ def _letters(pieces: list[str]) -> tuple[str, list[int]]:
     """
     chars: list[str] = []
     owner: list[int] = []
+    # An em dash before a digit is a pause, not a sign: "一个——3名" has
+    # "3名". _CHAR_MAP folds it into "-", so it is noted first.
+    pause: list[bool] = []
     for index, piece in enumerate(pieces):
-        piece = unicodedata.normalize("NFKC", piece).translate(_CHAR_MAP).casefold()
-        for ch in piece:
-            if not ch.isspace():
-                chars.append(ch)
-                owner.append(index)
+        piece = unicodedata.normalize("NFKC", piece)
+        for raw in piece:
+            for ch in raw.translate(_CHAR_MAP).casefold():
+                if not ch.isspace():
+                    chars.append(ch)
+                    owner.append(index)
+                    pause.append(raw in "\u2014\u2015")
     text = "".join(chars)
     kept = []
     kept_owner: list[int] = []
@@ -348,7 +418,7 @@ def _letters(pieces: list[str]) -> tuple[str, list[int]]:
         after = text[at + 1] if at + 1 < len(text) else ""
         if unicodedata.category(ch).startswith("P") and not (
             ch in "%‰‱"
-            or (ch == "-" and after.isdigit())
+            or (ch == "-" and after.isdigit() and not pause[at])
             or (before.isdigit() and after.isdigit() and not _thousands(text, at))
         ):
             continue
@@ -403,19 +473,22 @@ def _finds(target: str, joined: str) -> Iterator[int]:
     while at != -1:
         end = at + len(target)
         if not (
-            _joins_number(target[0], joined[at - 1] if at else "")
+            _joins_number(target[0], joined[at - 1] if at else "", before=True)
             or _joins_number(target[-1], joined[end] if end < len(joined) else "")
         ):
             yield at
         at = joined.find(target, at + 1)
 
 
-def _joins_number(edge: str, neighbor: str) -> bool:
+def _joins_number(edge: str, neighbor: str, before: bool = False) -> bool:
     # _letters keeps only the marks that make a figure ("." or "," between
     # digits, "-" before one, "%"), so a digit next to a digit or to such a
     # mark is part of a longer figure.
     # A plus or currency sign, or a degree sign, is not punctuation but
-    # still makes a figure: "40度" is not "+40度".
+    # still makes a figure: "40度" is not "+40度". A percent or degree sign
+    # before the quote ends the figure before it: "5%，3年" has "3年".
+    if before and neighbor in _FIGURE_AFTER:
+        return False
     return edge.isnumeric() and (
         neighbor.isnumeric()
         or neighbor in _FIGURE_BEFORE

@@ -334,6 +334,15 @@ def model_json(data: Any, indent: int | None = None) -> str:
 
 def _extract_json_object(raw: str) -> dict:
     text = (raw or "").strip()
+    # A passage the model showed as JSON may come in a ``` block before the
+    # verdict's: the first fenced object with a "verdict" key is the reply.
+    for start in re.finditer(r"```(?:json)?\s*(?=\{)", text):
+        try:
+            data = first_json_object(text[start.end():])
+        except ValueError:
+            continue
+        if isinstance(data, dict) and "verdict" in data:
+            return data
     # The block that holds the object, as for claims: the first ``` block
     # may be a passage the model showed, and a quote may hold "```".
     fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)

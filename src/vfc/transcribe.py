@@ -373,16 +373,26 @@ def _merge_chunks(results: list[tuple[str, list[dict[str, Any]]]]) -> dict[str, 
     last = len(results) - 1
     for index, (text, chunk_words) in enumerate(results):
         high = (index + 1) * CHUNK_SECONDS + CHUNK_OVERLAP_SECONDS / 2
-        if index == last or (not results[index + 1][0] and not results[index + 1][1]):
-            # The later chunk heard nothing, so nothing of the overlap will
-            # be kept from it: keep all of it from this one.
+        text_low, text_high = -math.inf, math.inf
+        later = results[index + 1] if index < last else ("", [])
+        if not later[1]:
+            # The later chunk has no timed words, so none of the overlap's
+            # words will be kept from it: keep all of them from this one.
+            # Its text, if it has some, runs from its own start, so this
+            # chunk's text stops there.
             high = math.inf
+            if later[0]:
+                text_high = (index + 1) * CHUNK_SECONDS
         if index:
             low = index * CHUNK_SECONDS + CHUNK_OVERLAP_SECONDS / 2
-            if not results[index - 1][0] and not results[index - 1][1]:
-                # The earlier chunk heard nothing, so nothing of the overlap
-                # was kept from it: keep all of it from this one.
+            if not results[index - 1][1]:
+                # The earlier chunk has no timed words, so none of the
+                # overlap's words were kept from it: keep all of them from
+                # this one. Its text, if it has some, runs to the end of the
+                # overlap, so this chunk's text starts there.
                 low = -math.inf
+                if results[index - 1][0]:
+                    text_low = index * CHUNK_SECONDS + CHUNK_OVERLAP_SECONDS
             after = _copy_of(words, chunk_words, index * CHUNK_SECONDS)
             if after is None:
                 keep = [low <= word["start"] < high for word in chunk_words]
@@ -393,6 +403,7 @@ def _merge_chunks(results: list[tuple[str, list[dict[str, Any]]]]) -> dict[str, 
         kept = [i for i, flag in enumerate(keep) if flag]
         words.extend(chunk_words[i] for i in kept)
         glue = ""
+        kept = [i for i in kept if text_low <= chunk_words[i]["start"] < text_high]
         if len(kept) < len(chunk_words):
             text, glue = _trim_kept(text, chunk_words, kept)
         if text:

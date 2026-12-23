@@ -110,8 +110,37 @@ def _bare_claim_list(text: str) -> list | None:
     return data if isinstance(data, list) else None
 
 
+def _fenced_claims(text: str) -> dict | None:
+    """The first ``` block that holds a "claims" object or a list of claims,
+    when the reply has more than one block; None otherwise.
+
+    The model may show an example or a quoted snippet as JSON in a block
+    before its claims, and that first object has no "claims" key.
+    """
+    starts = list(re.finditer(r"```(?:json)?\s*(?=\{|\[\s*\{)", text))
+    if len(starts) < 2:
+        return None
+    for start in starts:
+        rest = text[start.end():]
+        try:
+            if rest.startswith("["):
+                data = json.JSONDecoder().raw_decode(rest)[0]
+            else:
+                data = first_json_object(rest)
+        except ValueError:
+            continue
+        if isinstance(data, list):
+            return {"claims": data}
+        if isinstance(data, dict) and "claims" in data:
+            return data
+    return None
+
+
 def _extract_json(raw: str) -> dict:
     text = (raw or "").strip()
+    data = _fenced_claims(text)
+    if data is not None:
+        return data
     fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
     if fence:
         text = fence.group(1)
@@ -225,6 +254,9 @@ def parse_claims(
     """
     data = _extract_json(raw)
     items = data.get("claims") or []
+    # One claim is often written as an object, not a list of one.
+    if isinstance(items, dict):
+        items = [items]
     if not isinstance(items, list):
         raise ClaimsParseError("claims must be a JSON list")
     full = fold_whitespace(transcript_text(transcript))
@@ -236,7 +268,8 @@ def parse_claims(
     for item in items:
         if not isinstance(item, dict):
             continue
-        kind = str(item.get("kind") or "").strip().lower()
+        # "Opinion." or "**opinion**" is still an opinion, as with verdicts.
+        kind = re.sub(r"^[\W_]+|[\W_]+$", "", str(item.get("kind") or "").lower())
         if kind == "opinion":
             continue
         # A list or number is not a quote or a claim: str() would put
@@ -289,9 +322,11 @@ def parse_claims(
     if skipped is not None:
         # The model may list a claim it could not place more than once; the
         # report names it once, with the first reason, and counts it once.
-        # A claim that another copy placed is checked, so it is not left out.
+        # A claim that another copy placed is checked (or cut by max_claims),
+        # so it is not left out, even when dedup merged that copy into a
+        # fuller claim.
         seen = {_skip_key(entry) for entry in skipped}
-        seen.update(_claim_key(claim.text) for claim in kept)
+        seen.update(_claim_key(claim.text) for claim in claims)
         for entry in left_out:
             key = _skip_key(entry)
             if key not in seen:
