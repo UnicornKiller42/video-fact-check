@@ -9,9 +9,14 @@ from typing import Any
 from vfc.errors import NETWORK_ERRORS, ServiceError, service_error, with_retries
 from vfc.keys import env_key
 
-__all__ = ["ServiceError", "complete", "default_model", "resolve_provider"]
+__all__ = ["CutOffError", "ServiceError", "complete", "default_model", "resolve_provider"]
 
 _SERVICE_NAMES = {"openai": "OpenAI API", "anthropic": "Anthropic API"}
+
+
+class CutOffError(ServiceError):
+    """The reply was cut off at the model's output limit. A cut-off claim
+    list ends the run; a cut-off verdict leaves only its claim unverifiable."""
 
 # Under the ~16K cap advised for non-streaming requests; thinking shares it.
 _ANTHROPIC_MAX_TOKENS = 16000
@@ -122,7 +127,7 @@ def _openai(model: str, system: str, user: str) -> str:
     if choices[0].get("finish_reason") == "length":
         # Cut off, as with Anthropic's max_tokens: half a bare claim list read
         # as no claims at all, and the run ended with "No checkable claims found."
-        raise ServiceError(
+        raise CutOffError(
             "The OpenAI API reply was cut off at the model's output limit "
             "(finish_reason length), so it was not used. Try a shorter video."
         )
@@ -163,7 +168,7 @@ def _anthropic(model: str, system: str, user: str) -> str:
     )
     if isinstance(body, dict) and body.get("stop_reason") == "max_tokens":
         # The reply was cut off; parsing half a JSON list would drop claims silently.
-        raise ServiceError(
+        raise CutOffError(
             f"The Anthropic API reply was cut off at {_ANTHROPIC_MAX_TOKENS} tokens "
             "(stop_reason max_tokens), so it was not used. Try a shorter video."
         )

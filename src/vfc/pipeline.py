@@ -17,7 +17,7 @@ from vfc.cache import DiskCache
 from vfc.claims import _field_text, first_json_object, parse_claims, transcript_text
 from vfc.display import show_one_line, show_path
 from vfc.keys import env_key
-from vfc.llm import complete, default_model, missing_key, resolve_provider
+from vfc.llm import CutOffError, complete, default_model, missing_key, resolve_provider
 from vfc.llm import provider_name as llm_provider_name
 from vfc.quotes import filter_quotes
 from vfc.report import render_html, render_json, render_markdown
@@ -61,6 +61,11 @@ VERDICTS = {"supported", "contradicted", "misleading", "unverifiable"}
 NO_SOURCES_REASONING = "No source page could be read for this claim."
 # When the search itself found nothing, no page was there to read.
 NO_RESULTS_REASONING = "The search found no pages for this claim."
+# A verdict cut off at the model's output limit is not used or cached. It
+# ended the whole run, after the paid calls, and every rerun the same way.
+CUT_OFF_REASONING = (
+    "The model's verdict was cut off at its output limit, so it was not used."
+)
 
 
 def transcript_cache_key(source: str) -> str:
@@ -441,9 +446,17 @@ def judge_claim(
     cache: DiskCache | None = None,
 ) -> dict:
     user = model_json({"claim": claim_text, "passages": passages}, indent=2)
-    raw = cached_complete(
-        cache, provider, model, VERDICT_SYSTEM, user, check=_extract_json_object
-    )
+    try:
+        raw = cached_complete(
+            cache, provider, model, VERDICT_SYSTEM, user, check=_extract_json_object
+        )
+    except CutOffError:
+        return {
+            "verdict": "unverifiable",
+            "confidence": 0.0,
+            "reasoning": CUT_OFF_REASONING,
+            "evidence": [],
+        }
     try:
         data = _extract_json_object(raw)
     except ValueError:

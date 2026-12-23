@@ -47,8 +47,9 @@ def first_json_object(text: str) -> Any:
     Raises ValueError when no object can be read.
 
     A reply cut off or broken partway is unreadable: an object nested inside
-    it, or written inside one of its strings, is not the reply. Only a few
-    starts are tried, as each failed try reads up to the length of the text.
+    it, or written inside one of its strings, is not the reply, and nor is
+    anything after an object that never closes. Only a few starts are
+    tried, as each failed try reads up to the length of the text.
     """
     decoder = json.JSONDecoder()
     position = 0
@@ -63,7 +64,11 @@ def first_json_object(text: str) -> Any:
                 break
             if _has_first_key(text, match):
                 # A real object that broke: what is nested in it is skipped.
-                position = max(match.start() + 1, exc.pos)
+                # The break can come before a nested object, so the scan goes
+                # on after the broken object's closing "}", not the break.
+                position = _after_broken(text, match, exc.pos)
+                if position is None:
+                    break
             else:
                 # Prose such as 'a stray {" here': its "string" ran on into
                 # the reply, so the next try starts right after this "{".
@@ -116,6 +121,84 @@ def _bare_claim_list(text: str) -> list | None:
     return data if isinstance(data, list) else None
 
 
+# A JSON string, a bracket, or a quote that opens a string with no end.
+_BRACKET_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[{}\[\]]|"')
+
+
+def _object_end(text: str, start: int) -> int | None:
+    """Where the object or list that opens at start closes, counting the
+    brackets outside its strings; None when it never closes."""
+    depth = 0
+    for token in _BRACKET_TOKEN.finditer(text, start):
+        mark = token.group()
+        if mark == '"':
+            return None
+        if mark in "{[":
+            depth += 1
+        elif mark in "}]":
+            depth -= 1
+            if depth == 0:
+                return token.end()
+    return None
+
+
+# A "{" at the start of a line, where a model begins its reply again.
+_LINE_OBJECT = re.compile(r"^\{", re.MULTILINE)
+
+
+def _after_broken(text: str, match: re.Match, broke: int) -> int | None:
+    """Where the scan goes on after the object at match broke at broke:
+    after its closing "}", or, when it never closes, at the next line that
+    starts with "{". None when there is neither.
+
+    A note such as 'The format is `{"verdict": ...`' or a reply begun and
+    dropped never closes, and the whole reply after it on its own line was
+    lost. An object nested in a broken one on the same line, or indented
+    under it, is still skipped.
+    """
+    end = _object_end(text, match.start())
+    if end is not None:
+        return max(match.start() + 1, end)
+    line = _LINE_OBJECT.search(text, max(match.start() + 1, broke))
+    return line.start() if line else None
+
+
+def _claims_object(text: str) -> dict | None:
+    """The first {"claims": ...} object in text that is not nested in
+    another object, or None.
+
+    A format example such as [{"text": "claim", "start": 0.0}, ...] holds
+    whole objects before the part that breaks it; read as the first object,
+    such an example hid the real claims after it. Objects without a
+    "claims" key are passed over, and so is what is nested in them or in
+    an object that broke, as with first_json_object.
+    """
+    decoder = json.JSONDecoder()
+    position = 0
+    for _ in range(_MAX_OBJECT_TRIES):
+        match = _OBJECT_START.search(text, position)
+        if not match:
+            break
+        try:
+            data, end = decoder.raw_decode(text, match.start())
+        except json.JSONDecodeError as exc:
+            if exc.msg.startswith("Unterminated string"):
+                break
+            if _has_first_key(text, match):
+                # The break can come before an object nested in this one,
+                # so the scan goes on after its closing "}", not the break.
+                position = _after_broken(text, match, exc.pos)
+                if position is None:
+                    break
+            else:
+                position = match.start() + 1
+            continue
+        if isinstance(data, dict) and "claims" in data:
+            return data
+        position = end
+    return None
+
+
 def _fenced_claims(text: str) -> dict | None:
     """The first ``` block that holds a "claims" object or a list of claims,
     when the reply has more than one block; None otherwise.
@@ -152,7 +235,15 @@ def _extract_json(raw: str) -> dict:
         text = fence.group(1)
     # Read as the first object, a bare list gave its first claim, which has
     # no "claims" key, so every claim was lost.
-    items = _bare_claim_list(text)
+    try:
+        items = _bare_claim_list(text)
+    except ClaimsParseError:
+        # The broken list may only show the format, with the real
+        # {"claims": [...]} after it; without one the reply is unreadable.
+        data = _claims_object(text)
+        if data is not None:
+            return data
+        raise
     if items is not None:
         return {"claims": items}
     try:
