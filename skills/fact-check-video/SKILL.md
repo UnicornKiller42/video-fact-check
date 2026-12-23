@@ -18,7 +18,7 @@ Optional flags:
 - `--model MODEL` and `--provider openai|anthropic` select the chat model. Transcription uses the OpenAI Whisper API when `OPENAI_API_KEY` is set, otherwise local faster-whisper.
 - `--dry-run` prints estimated calls and does not transcribe, search, or call a model.
 - `--search tavily|brave|duckduckgo` picks the search backend instead of the one the keys below choose.
-- `--cache DIR` reuses transcripts, search hits, fetched pages, and model replies (default `.vfc-cache` in the current folder). Nothing in it expires, so a rerun gives the same sources and verdicts; for fresh searches, delete the folder or pass another `--cache`.
+- `--cache DIR` reuses transcripts, search hits, fetched pages, and model replies (default `.vfc-cache` in the current folder). Nothing in it expires, so a rerun with the same options gives the same sources and verdicts. Another `--search` searches again, another `--provider` or `--model` asks the model again for claims and verdicts, and another `--max-claims` asks again for the claims. For fresh searches, delete the folder or pass another `--cache`.
 
 Requires one of `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` for claim extraction and verdicts. Search uses `TAVILY_API_KEY`, else `BRAVE_API_KEY` or `BRAVE_SEARCH_API_KEY`. DuckDuckGo HTML search is opt-in only: pass `--search duckduckgo` or set `VFC_ALLOW_DDG=1`. Without a search key and without that opt-in, vfc exits and asks for a key or the opt-in. DuckDuckGo search reads DuckDuckGo's HTML results page. This is an unofficial method, not a DuckDuckGo API, it is subject to DuckDuckGo's terms of use, and you use it at your own risk.
 
