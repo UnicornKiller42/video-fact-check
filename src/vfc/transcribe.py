@@ -244,6 +244,29 @@ def live_stream_message(url: str) -> str:
     return f"{show_message(url)} is a live stream; run vfc on it again once the stream has ended"
 
 
+# Leftovers yt-dlp can write beside the media: partial downloads, metadata
+# and thumbnails. None of them is audio.
+_NOT_MEDIA = {".json", ".ytdl", ".jpg", ".jpeg", ".png", ".webp"}
+
+
+def _pick_download(dest_dir: Path) -> Path | None:
+    """audio.wav if yt-dlp made it, else the first other audio or video file."""
+    wav = dest_dir / "audio.wav"
+    if wav.is_file():
+        return wav
+    for path in sorted(dest_dir.glob("audio.*")):
+        suffixes = [s.lower() for s in path.suffixes]
+        # A name like "audio." has no suffixes before Python 3.14 and "."
+        # from 3.14 on; either way it is not a known media file.
+        if not path.is_file() or not suffixes or ".temp" in suffixes:
+            continue
+        last = suffixes[-1]
+        if last == "." or last in _NOT_MEDIA or last.startswith(".part"):
+            continue
+        return path
+    return None
+
+
 def download_audio(url: str, dest_dir: Path) -> Path:
     dest_dir.mkdir(parents=True, exist_ok=True)
     warn_if_old_yt_dlp()
@@ -272,12 +295,11 @@ def download_audio(url: str, dest_dir: Path) -> Path:
         url,
     ]
     output = run_tool(cmd)
-    wavs = sorted(dest_dir.glob("audio.*"))
-    if not wavs:
+    wav = _pick_download(dest_dir)
+    if wav is None:
         if "!is_live" in output:
             raise SystemExit(live_stream_message(url))
         raise SystemExit("yt-dlp did not produce an audio file")
-    wav = wavs[0]
     if wav.suffix.lower() != ".wav":
         converted = dest_dir / "audio.wav"
         extract_audio(wav, converted)

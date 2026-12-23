@@ -250,7 +250,10 @@ def parse_claims(
             continue
         # The model often changes case or drops a comma when it copies the
         # span. Those words are still in the video, so the claim is kept.
-        if fold_whitespace(span) not in full and not span_in_text(span, full):
+        # span_in_text compares whole words (or, in Chinese, Japanese or
+        # Thai, whole figures), the way span_bounds times them: a plain
+        # substring test let "Apollo 1" through in "Apollo 11".
+        if not span_in_text(span, full):
             left_out.append({"text": text, "reason": SKIP_QUOTE_NOT_FOUND})
             continue
         start = parse_time(item.get("start"))

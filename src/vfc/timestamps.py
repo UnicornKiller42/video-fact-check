@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import re
 import string
 import unicodedata
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import parse_qs, urlparse
 
 from vfc.quotes import _CHAR_MAP
@@ -115,19 +116,48 @@ _SIGN = frozenset("-\u2212\u2013")
 _NUMBER = re.compile(r"[\"'“‘«(\[]*[$£€¥]?\d")
 
 
-def _parts(token: str, next_token: str = "") -> list[str]:
+def _parts(token: str, next_token: str = "") -> list[tuple[str, str, str]]:
+    """The word's parts, each with the figure marks _norm took off its edges.
+
+    _norm drops a sign before a word and a percent sign after it, which
+    claim merging wants, but a quote must keep them: "40度" is not "-40度"
+    and "增长5" is not "增长5%". So each part carries the mark that stood
+    right before its first digit or right after its last one.
+    """
     # A lone "—", "-" or "..." is in Whisper's text but not in its timed
     # words, and an empty timed word is not in the text: neither is a word.
     # A sign before a number is kept, or a quote could drop it and still
     # be found in the text.
     if not any(ch.isalnum() for ch in token):
         if token in _SIGN and _NUMBER.match(unicodedata.normalize("NFKC", next_token)):
-            return ["-"]
+            return [("-", "", "")]
         return []
-    return _INNER_HYPHEN.split(_norm(token))
+    parts = [(part, "", "") for part in _INNER_HYPHEN.split(_norm(token))]
+    before, after = _edge_marks(token)
+    parts[0] = (parts[0][0], before, parts[0][2])
+    parts[-1] = (parts[-1][0], parts[-1][1], after)
+    return parts
 
 
-def _token_parts(tokens: list[str]) -> list[list[str]]:
+_EDGE_PUNCTUATION = string.punctuation + "“”‘’«»…–—"
+
+
+def _edge_marks(token: str) -> tuple[str, str]:
+    """The sign or currency mark right before the word's first digit and the
+    percent or per-mille sign right after its last one, when the word's
+    surrounding punctuation holds them ("-40度" gives "-", "5%)" gives "%")."""
+    token = unicodedata.normalize("NFKC", token).translate(_CHAR_MAP).casefold()
+    body = token.strip(_EDGE_PUNCTUATION)
+    if not body:
+        return "", ""
+    start = token.find(body)
+    lead, trail = token[:start], token[start + len(body) :]
+    before = lead[-1:] if body[0].isdigit() and lead[-1:] in _FIGURE_BEFORE else ""
+    after = trail[:1] if body[-1].isdigit() and trail[:1] in _FIGURE_AFTER else ""
+    return before, after
+
+
+def _token_parts(tokens: list[str]) -> list[list[tuple[str, str, str]]]:
     """_parts of each token, given the token after it."""
     return [
         _parts(token, tokens[i + 1] if i + 1 < len(tokens) else "")
@@ -135,7 +165,7 @@ def _token_parts(tokens: list[str]) -> list[list[str]]:
     ]
 
 
-def _tokens(text: str) -> list[str]:
+def _tokens(text: str) -> list[tuple[str, str, str]]:
     return [part for parts in _token_parts(text.split()) for part in parts]
 
 
@@ -144,13 +174,80 @@ def span_in_text(span: str, text: str) -> bool:
 
     Case, punctuation around words and curly quotes are ignored, the same
     way span_bounds compares words, so "nasa landed" matches "NASA landed,".
+    A span in Chinese, Japanese or Thai is also compared letter by letter, as
+    span_bounds times it: "阿波罗 11 号" or "１１号，在" is still "阿波罗11号在".
+    A quote that cuts a number in half is not found there: "阿波罗1" is not in
+    "阿波罗11号" and "1.5" is not in "31.5". Words the transcript glues
+    together with punctuation, as in "so...we" or "NASA's", may be quoted on
+    their own; see _glued_find.
     """
     target = _tokens(span)
     if not target:
         return False
     tokens = _tokens(text)
     n = len(target)
-    return any(tokens[i : i + n] == target for i in range(len(tokens) - n + 1))
+    if any(tokens[i : i + n] == target for i in range(len(tokens) - n + 1)):
+        return True
+    if any(_unspaced(ch) for ch in span):
+        letters, _ = _letters([span])
+        return bool(letters) and next(_finds(letters, _text_letters(text)), None) is not None
+    return _glued_find(span, text)
+
+
+# Marks that run on into a figure: "-40", "$5", "5%", "40°C".
+_FIGURE_BEFORE = frozenset("-+$£€¥")
+_FIGURE_AFTER = frozenset("%‰‱°")
+# Marks between two digits: "1.5", "1,000", "1/2", "10:30".
+_FIGURE_INNER = frozenset(".,/:")
+
+
+def _glued_find(span: str, text: str) -> bool:
+    """Whether span occurs in text as written, starting and ending on whole
+    words and figures. The transcript may glue the next word on with
+    punctuation and no space ("so...we", "landed--on", "NASA's"), which the
+    word-for-word comparison reads as one word; "Apollo 1" is still not in
+    "Apollo 11--", "grew 1" not in "grew 1.5" and "of 5" not in "of 5%"."""
+    span, text = _fold(span), _fold(text)
+    if not span:
+        return False
+    at = text.find(span)
+    while at != -1:
+        end = at + len(span)
+        if not (_cut(span, 0, text, at - 1, -1) or _cut(span, -1, text, end, 1)):
+            return True
+        at = text.find(span, at + 1)
+    return False
+
+
+def _fold(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).translate(_CHAR_MAP).casefold()
+    return " ".join(text.split())
+
+
+def _cut(span: str, edge_at: int, text: str, at: int, step: int) -> bool:
+    """Whether the span's edge letter and the text past it at ``at`` (going
+    ``step`` away from the span) are one word or one figure."""
+    if not 0 <= at < len(text):
+        return False
+    edge, neighbor = span[edge_at], text[at]
+    inner = span[edge_at - step] if len(span) > 1 else ""
+    beyond = text[at + step] if 0 <= at + step < len(text) else ""
+    if edge.isalnum() and neighbor.isalnum():
+        # A Latin word next to Chinese or Japanese letters is a word edge,
+        # but a digit next to a digit is one figure.
+        return not _unspaced(neighbor) or (edge.isnumeric() and neighbor.isnumeric())
+    if edge.isnumeric():
+        marks = _FIGURE_BEFORE if step < 0 else _FIGURE_AFTER
+        return neighbor in marks or (neighbor in _FIGURE_INNER and beyond.isnumeric())
+    # The span ends on the "." of "1.5" or starts on it.
+    return edge in _FIGURE_INNER and inner.isnumeric() and neighbor.isnumeric()
+
+
+@functools.lru_cache(maxsize=4)
+def _text_letters(text: str) -> str:
+    # parse_claims checks every claim against the same transcript text, so
+    # its letters are worked out once, not once per claim.
+    return _letters([text])[0]
 
 
 def span_bounds(
@@ -161,18 +258,16 @@ def span_bounds(
     When the span occurs more than once, pick the occurrence whose start is
     closest to ``near`` (if given), else the first one.
     """
-    target = _tokens(span.strip())
+    target = tuple(_tokens(span.strip()))
     if not target:
         return None
-    tokens: list[str] = []
-    owner: list[int] = []
-    texts = [str(word.get("word", "")).strip() for word in words]
-    for index, parts in enumerate(_token_parts(texts)):
-        tokens.extend(parts)
-        owner.extend([index] * len(parts))
+    texts = tuple(str(word.get("word", "")).strip() for word in words)
+    tokens, owner, starts = _word_tokens(texts)
     n = len(target)
     best: tuple[float, float] | None = None
-    for i in range(0, len(tokens) - n + 1):
+    for i in starts.get(target[0], ()):
+        if i + n > len(tokens):
+            break
         if tokens[i : i + n] == target:
             first, last = words[owner[i]], words[owner[i + n - 1]]
             bounds = float(first["start"]), float(last["end"])
@@ -183,6 +278,35 @@ def span_bounds(
     if best is None and any(_unspaced(ch) for ch in span):
         return _unspaced_bounds(words, span, near)
     return best
+
+
+_Part = tuple[str, str, str]
+
+
+@functools.lru_cache(maxsize=4)
+def _word_tokens(
+    texts: tuple[str, ...],
+) -> tuple[tuple[_Part, ...], tuple[int, ...], dict[_Part, tuple[int, ...]]]:
+    """The timed words' parts in a row, the word each part came from, and
+    where each part occurs.
+
+    parse_claims times every claim against the same words, so they are
+    split once, not once per claim. The key is the words' text, a tuple,
+    so a changed transcript is split again.
+    """
+    tokens: list[_Part] = []
+    owner: list[int] = []
+    for index, parts in enumerate(_token_parts(list(texts))):
+        tokens.extend(parts)
+        owner.extend([index] * len(parts))
+    starts: dict[_Part, list[int]] = {}
+    for at, token in enumerate(tokens):
+        starts.setdefault(token, []).append(at)
+    return (
+        tuple(tokens),
+        tuple(owner),
+        {token: tuple(ats) for token, ats in starts.items()},
+    )
 
 
 # Scripts written without spaces between words. Whisper splits them into
@@ -201,30 +325,47 @@ def _letters(pieces: list[str]) -> tuple[str, list[int]]:
     """The pieces joined without spaces or punctuation, compared like _norm.
 
     Also returns, for each letter kept, the index of the piece it came from.
-    A decimal point between digits and a percent sign are kept: "3.5亿" is
-    not "35亿" and "5%" is not "5". They are judged on the joined text, since
-    Whisper may give "3", "." and "5" as three words.
+    The marks that make a figure are kept: "3.5亿" is not "35亿", "5%" is
+    not "5", "-40度" is not "40度", "3-5亿" is not "35亿" and "1/2" is not
+    "12". So are a percent or per-mille sign, a dash before a digit, and a
+    mark between two digits other than a thousands comma ("1,000" is
+    "1000", but "1,5" stays). They are judged on the joined text without
+    spaces, since Whisper may give "3", "." and "5" as three words.
     """
-    text = ""
+    chars: list[str] = []
     owner: list[int] = []
     for index, piece in enumerate(pieces):
         piece = unicodedata.normalize("NFKC", piece).translate(_CHAR_MAP).casefold()
-        text += piece
-        owner.extend([index] * len(piece))
+        for ch in piece:
+            if not ch.isspace():
+                chars.append(ch)
+                owner.append(index)
+    text = "".join(chars)
     kept = []
     kept_owner: list[int] = []
     for at, ch in enumerate(text):
-        if ch.isspace():
-            continue
+        before = text[at - 1] if at else ""
+        after = text[at + 1] if at + 1 < len(text) else ""
         if unicodedata.category(ch).startswith("P") and not (
-            ch == "%"
-            or (ch == "." and 0 < at < len(text) - 1
-                and text[at - 1].isdigit() and text[at + 1].isdigit())
+            ch in "%‰‱"
+            or (ch == "-" and after.isdigit())
+            or (before.isdigit() and after.isdigit() and not _thousands(text, at))
         ):
             continue
         kept.append(ch)
         kept_owner.append(owner[at])
     return "".join(kept), kept_owner
+
+
+def _thousands(text: str, at: int) -> bool:
+    """Whether the comma at ``at`` groups thousands, as in "1,000"."""
+    digits = text[at + 1 : at + 4]
+    return (
+        text[at] == ","
+        and len(digits) == 3
+        and digits.isdigit()
+        and not text[at + 4 : at + 5].isdigit()
+    )
 
 
 def _unspaced_bounds(
@@ -234,15 +375,50 @@ def _unspaced_bounds(
     target, _ = _letters([span])
     if not target:
         return None
-    joined, owner = _letters([str(word.get("word", "")) for word in words])
+    joined, owner = _word_letters(tuple(str(word.get("word", "")) for word in words))
     best: tuple[float, float] | None = None
-    at = joined.find(target)
-    while at != -1:
+    for at in _finds(target, joined):
         first, last = words[owner[at]], words[owner[at + len(target) - 1]]
         bounds = float(first["start"]), float(last["end"])
         if near is None:
             return bounds
         if best is None or abs(bounds[0] - near) < abs(best[0] - near):
             best = bounds
-        at = joined.find(target, at + 1)
     return best
+
+
+@functools.lru_cache(maxsize=4)
+def _word_letters(pieces: tuple[str, ...]) -> tuple[str, tuple[int, ...]]:
+    # Like _text_letters: the timed words' letters are worked out once per
+    # transcript, not once per claim.
+    joined, owner = _letters(list(pieces))
+    return joined, tuple(owner)
+
+
+def _finds(target: str, joined: str) -> Iterator[int]:
+    """Where target occurs in joined (both from _letters) without cutting a
+    number: "阿波罗1" is not found in "阿波罗11号", "气温4" not in "气温40度"
+    and "1.5" not in "31.5", since each names another figure."""
+    at = joined.find(target)
+    while at != -1:
+        end = at + len(target)
+        if not (
+            _joins_number(target[0], joined[at - 1] if at else "")
+            or _joins_number(target[-1], joined[end] if end < len(joined) else "")
+        ):
+            yield at
+        at = joined.find(target, at + 1)
+
+
+def _joins_number(edge: str, neighbor: str) -> bool:
+    # _letters keeps only the marks that make a figure ("." or "," between
+    # digits, "-" before one, "%"), so a digit next to a digit or to such a
+    # mark is part of a longer figure.
+    # A plus or currency sign, or a degree sign, is not punctuation but
+    # still makes a figure: "40度" is not "+40度".
+    return edge.isnumeric() and (
+        neighbor.isnumeric()
+        or neighbor in _FIGURE_BEFORE
+        or neighbor in _FIGURE_AFTER
+        or unicodedata.category(neighbor[:1] or "L").startswith("P")
+    )
