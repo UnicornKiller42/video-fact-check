@@ -105,3 +105,60 @@ def test_many_tags_left_open_in_a_hidden_element_take_linear_time():
     started = time.perf_counter()
     assert html_to_text(page) == "shown"
     assert time.perf_counter() - started < 3
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        # A tag that ends an element around a hidden one left open ends the
+        # hidden one too, as a new item ends the item it is in.
+        "<ul><li>Old <span hidden>offer<li>The vote passed.</ul>",
+        "<p>Old <span hidden>offer<div>The vote passed.</div>",
+        "<table><tr><td>Old <b style='display:none'>offer<td>The vote passed.</table>",
+        "<dl><dt>Old <span hidden>offer<dd>The vote passed.</dl>",
+    ],
+)
+def test_visible_text_after_the_end_of_an_element_around_a_hidden_one_is_kept(page):
+    text = html_to_text(f"<body>{page}<p>Turnout was high.</p></body>")
+    assert text == "Old The vote passed. Turnout was high."
+    assert quote_in_page("The vote passed.", text)
+
+
+def test_end_tag_with_nothing_open_to_end_keeps_the_hiding():
+    page = "<section><div hidden>a</p>b</span>c</article>d</div>shown</section>"
+    assert html_to_text(page) == "shown"
+    assert html_to_text("<noscript><span hidden>a</noscript>shown") == "shown"
+
+
+def test_hidden_elements_in_many_open_ones_take_linear_time():
+    page = "<div>" * 20000 + "<p><span hidden>x<div>y</div>" * 20000
+    started = time.perf_counter()
+    assert html_to_text(page) == " ".join(["y"] * 20000)
+    assert time.perf_counter() - started < 3
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        # An SVG icon's <title> is not an HTML title and ends no paragraph.
+        "<p>Read <svg style='display:none'><title>arrow</title></svg>on.</p>",
+        "<p>Read <span hidden><svg><title>arrow</title></svg> later</span>on.</p>",
+        "<p>Read <span hidden><math><mi>x</mi><mtext>y</mtext></math></span>on.</p>",
+    ],
+)
+def test_svg_title_inside_hidden_text_stays_hidden(page):
+    assert html_to_text(page) == "Read on."
+
+
+def test_end_tag_of_another_heading_ends_hidden_text_in_a_heading():
+    page = "<h2>Results <span hidden>old</h3><p>The vote passed.</p>"
+    assert html_to_text(page) == "Results The vote passed."
+    assert html_to_text("<h1>a<span hidden>b</h1>c") == "a c"
+    assert html_to_text("<div><span hidden>a</h2>b</div>c") == "c"
+
+
+def test_hidden_text_in_headings_and_svg_takes_linear_time():
+    page = "<h1>" * 20000 + "<svg>" * 20000 + "<p>x</h2>" * 20000
+    started = time.perf_counter()
+    html_to_text(page)
+    assert time.perf_counter() - started < 3

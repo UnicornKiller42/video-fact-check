@@ -83,6 +83,19 @@ _ENDED_BY.update({
     "option": [0, 6], "optgroup": [0, 7], "rp": [8], "rt": [8],
 })
 
+# Start tags that leave an open <svg> or <math> for HTML, as a browser
+# parses them. Any other start tag inside one, such as an icon's <title>,
+# is an SVG or MathML element and ends no HTML element left open.
+_BREAKOUT_TAGS = {
+    "b", "big", "blockquote", "body", "br", "center", "code", "dd", "div",
+    "dl", "dt", "em", "embed", "h1", "h2", "h3", "h4", "h5", "h6", "head",
+    "hr", "i", "img", "li", "listing", "menu", "meta", "nobr", "ol", "p",
+    "pre", "ruby", "s", "small", "span", "strong", "strike", "sub", "sup",
+    "table", "tt", "u", "ul", "var",
+}
+# A browser ends an open heading at the end tag of any heading.
+_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+
 
 def _is_hidden(tag, attrs) -> bool:
     """True for an element a browser does not show, nor anything in it.
@@ -109,79 +122,80 @@ class _TextExtractor(HTMLParser):
         self.parts: list[str] = []
         self._hide = hide
         self._skip = 0
-        # Open elements inside a hidden one, the hidden one first, each with
-        # the place in this list of the first element each _ENDS entry would
-        # end, or -1. Kept so that each tag costs the same however deep the
-        # hidden element's insides are left open.
-        self._hidden: list[tuple[str, tuple[int, ...]]] = []
+        # The open elements, outermost first, each with the place in this
+        # list of the first element each _ENDS entry would end, or -1. The
+        # elements around a hidden one are kept too, since a tag that ends
+        # one of them ends the hidden one inside it. Kept so that each tag
+        # costs the same however deep the page leaves elements open.
+        self._stack: list[tuple[str, tuple[int, ...]]] = []
         self._open: dict[str, int] = {}
-
-    def _end_hidden(self, tag: str) -> None:
-        self._hidden = []
-        self._open = {}
-        if tag in _BLOCK_TAGS:
-            self.parts.append(" ")
+        # The hidden element being read and its place in the stack, or -1.
+        self._hidden_tag = ""
+        self._hidden_at = -1
 
     def _push(self, tag: str) -> None:
-        above = self._hidden[-1][1] if self._hidden else (-1,) * len(_ENDS)
-        at = len(self._hidden)
+        above = self._stack[-1][1] if self._stack else (-1,) * len(_ENDS)
+        at = len(self._stack)
         reach = tuple(
             (at if was < 0 else was) if tag in ends
             else -1 if stops is None or tag in stops else was
             for (ends, stops), was in zip(_ENDS, above)
         )
-        self._hidden.append((tag, reach))
+        self._stack.append((tag, reach))
         self._open[tag] = self._open.get(tag, 0) + 1
 
     def _close_from(self, at: int) -> None:
-        """Close the open element at place at in the hidden list, with all
-        inside it, and end the hiding when that was the hidden element."""
-        first = self._hidden[0][0]
-        while len(self._hidden) > at:
-            tag, _ = self._hidden.pop()
+        """Close the open element at place at in the stack, with all inside
+        it, and end the hiding when that closed the hidden element."""
+        while len(self._stack) > at:
+            tag, _ = self._stack.pop()
             self._open[tag] -= 1
-        if not self._hidden:
-            self._end_hidden(first)
+        if 0 <= self._hidden_at and at <= self._hidden_at:
+            self._hidden_at = -1
+            if self._hidden_tag in _BLOCK_TAGS:
+                self.parts.append(" ")
 
     def handle_starttag(self, tag, attrs):
-        if self._hidden:
-            reach = self._hidden[-1][1]
+        foreign = self._open.get("svg") or self._open.get("math")
+        if self._stack and (tag in _BREAKOUT_TAGS or not foreign):
+            reach = self._stack[-1][1]
             ended = [reach[i] for i in _ENDED_BY.get(tag, ()) if reach[i] >= 0]
             if ended:
                 self._close_from(min(ended))
-        if self._hidden:
-            if tag not in _VOID_TAGS:
-                self._push(tag)
-        elif tag in {"script", "style", "noscript"}:
-            self._skip += 1
-        elif self._hide and tag not in _VOID_TAGS and _is_hidden(tag, attrs):
+        if self._hidden_at < 0:
+            if tag in {"script", "style", "noscript"}:
+                self._skip += 1
+            elif self._hide and tag not in _VOID_TAGS and _is_hidden(tag, attrs):
+                self._hidden_tag = tag
+                self._hidden_at = len(self._stack)
             if tag in _BLOCK_TAGS:
                 self.parts.append(" ")
+        if tag not in _VOID_TAGS:
             self._push(tag)
-        elif tag in _BLOCK_TAGS:
-            self.parts.append(" ")
 
     def handle_endtag(self, tag):
-        if self._hidden:
-            first = self._hidden[0][0]
-            if tag in _VOID_TAGS:
+        heading = tag in _HEADINGS and any(self._open.get(h) for h in _HEADINGS)
+        if tag not in _VOID_TAGS and (heading or self._open.get(tag)):
+            # Ends the element and any left open inside it; </h3> ends an
+            # open <h2> as well.
+            at = len(self._stack) - 1
+            while self._stack[at][0] != tag and not (
+                heading and self._stack[at][0] in _HEADINGS
+            ):
+                at -= 1
+            self._close_from(at)
+            if self._hidden_at >= 0:
                 return
-            if self._open.get(tag):
-                # Ends the element and any left open inside it.
-                at = len(self._hidden) - 1
-                while self._hidden[at][0] != tag:
-                    at -= 1
-                self._close_from(at)
-                return
-            # The end of an element around the hidden one ends it too.
-            self._end_hidden(first)
+        elif self._hidden_at >= 0:
+            # An end tag with no element open to end: a browser drops it.
+            return
         if tag in {"script", "style", "noscript"} and self._skip:
             self._skip -= 1
         elif tag in _BLOCK_TAGS:
             self.parts.append(" ")
 
     def handle_data(self, data):
-        if not self._skip and not self._hidden:
+        if not self._skip and self._hidden_at < 0:
             self.parts.append(data)
 
 
