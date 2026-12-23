@@ -94,7 +94,8 @@ _LIST_START = re.compile(r"\[\s*\{")
 def _bare_claim_list(text: str) -> list | None:
     """The reply's claims when it is a list alone, as models often send
     instead of {"claims": [...]}; None when an object comes first or the
-    list cannot be read."""
+    list cannot be read. Raises ClaimsParseError when a list of objects
+    with keys is broken or cut off partway."""
     listed = _LIST_START.search(text)
     if not listed:
         return None
@@ -105,7 +106,12 @@ def _bare_claim_list(text: str) -> list | None:
             return None
     try:
         data = json.JSONDecoder().raw_decode(text, listed.start())[0]
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as exc:
+        # Read as its first claim object, a broken list gave no claims, so
+        # the run said none were found when the reply was unreadable.
+        first = _OBJECT_START.match(text, listed.end() - 1)
+        if first and _has_first_key(text, first):
+            raise ClaimsParseError("claim response is not valid JSON") from exc
         return None
     return data if isinstance(data, list) else None
 

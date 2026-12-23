@@ -119,6 +119,13 @@ def _openai(model: str, system: str, user: str) -> str:
     choices = body.get("choices") if isinstance(body, dict) else None
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         return ""
+    if choices[0].get("finish_reason") == "length":
+        # Cut off, as with Anthropic's max_tokens: half a bare claim list read
+        # as no claims at all, and the run ended with "No checkable claims found."
+        raise ServiceError(
+            "The OpenAI API reply was cut off at the model's output limit "
+            "(finish_reason length), so it was not used. Try a shorter video."
+        )
     message = choices[0].get("message")
     if not isinstance(message, dict):
         return ""

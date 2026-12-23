@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from vfc.cache import DiskCache
-from vfc.display import show_message, show_path
+from vfc.display import show_message, show_one_line, show_path
 from vfc.errors import NETWORK_ERRORS, ServiceError, service_error, with_retries
 from vfc.keys import env_key
 from vfc.timestamps import _norm
@@ -88,9 +88,11 @@ def backslash_host_message(url: str) -> str | None:
     authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
     if "\\" not in authority:
         return None
+    # The link is typed by the user, so it is shown on one line, as a path
+    # is: urllib keeps U+2028 and U+2029, which end a line in a log viewer.
     return (
         "link has a backslash before its path, which browsers, and possibly "
-        f"yt-dlp, read as another host: {url}"
+        f"yt-dlp, read as another host: {show_one_line(url)}"
     )
 
 
@@ -241,7 +243,7 @@ def warn_if_old_yt_dlp() -> None:
 
 
 def live_stream_message(url: str) -> str:
-    return f"{show_message(url)} is a live stream; run vfc on it again once the stream has ended"
+    return f"{show_one_line(url)} is a live stream; run vfc on it again once the stream has ended"
 
 
 # Leftovers yt-dlp can write beside the media: partial downloads, metadata

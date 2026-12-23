@@ -486,3 +486,145 @@ def test_readme_says_local_whisper_loads_its_model_from_hugging_face(monkeypatch
     assert "The audio is then not uploaded" in keys
     assert "`base` model from Hugging Face" in keys
     assert "`HF_HUB_OFFLINE=1`" in keys
+
+
+def test_readme_names_every_way_a_claim_becomes_unverifiable(monkeypatch, tmp_path):
+    # An unverifiable label is not always the model's reading of pages: with
+    # no readable page the model is not asked, and an unreadable verdict is
+    # replaced. The README and the skill must not say it means "false".
+    from pathlib import Path
+
+    from vfc import pipeline
+    from vfc.report import FOOTER_LINES
+
+    calls = []
+    results = {"hits": []}
+
+    def fake_complete(provider, model, system, user):
+        calls.append(system)
+        claim = {"text": "NASA landed twelve astronauts.", "transcript_span": "NASA landed"}
+        return json.dumps({"claims": [{**claim, "start": 0.0, "end": 1.0}]})
+
+    def fail_fetch(url):
+        raise OSError("blocked")
+
+    monkeypatch.setattr(pipeline, "prepare_audio", lambda source, work: Path(source))
+    monkeypatch.setattr(pipeline, "transcribe", lambda audio, cache=None: dict(TRANSCRIPT))
+    monkeypatch.setattr(pipeline, "complete", fake_complete)
+    monkeypatch.setattr(pipeline, "resolve_provider", lambda p: "fake")
+    monkeypatch.setattr(pipeline, "default_model", lambda p: "fake-model")
+    monkeypatch.setattr(pipeline, "resolve_search", lambda choice: "fake")
+    monkeypatch.setattr(pipeline, "search", lambda q, limit, backend: results["hits"])
+    monkeypatch.setattr(pipeline, "fetch_page", fail_fetch)
+    clip = tmp_path / "clip.wav"
+    clip.write_bytes(b"RIFF")
+    reasons = []
+    for hits in ([], [{"url": "https://example.test/a", "title": "A"}]):
+        results["hits"] = hits
+        report = pipeline.run(
+            str(clip),
+            out_dir=tmp_path / "out",
+            cache_dir=tmp_path / "cache",
+            model=None,
+            provider=None,
+            max_claims=1,
+            dry_run=False,
+        )
+        (claim,) = report["claims"]
+        assert (claim["verdict"], claim["confidence"]) == ("unverifiable", 0.0)
+        reasons.append(claim["reasoning"])
+    assert reasons == [pipeline.NO_RESULTS_REASONING, pipeline.NO_SOURCES_REASONING]
+    # Only the claim list was asked for: no verdict call without a page.
+    assert calls == [pipeline.CLAIM_SYSTEM]
+
+    passages = [{"url": "https://example.test/a", "title": "A", "text": "page text"}]
+    for reply in ("not json", json.dumps({"verdict": "false", "confidence": 0.9})):
+        monkeypatch.setattr(pipeline, "complete", lambda *args, reply=reply: reply)
+        verdict = pipeline.judge_claim("fake", "fake-model", "A claim.", passages)
+        assert (verdict["verdict"], verdict["confidence"]) == ("unverifiable", 0.0)
+
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    bullet = readme.split("- **unverifiable** — ", 1)[1].split("\n", 1)[0]
+    assert "with confidence 0, when the search found no pages" in bullet
+    assert "could be fetched or had text, in which case the model is not asked" in bullet
+    assert "the model's verdict could not be read or was not one of these four labels" in bullet
+    assert "never means the claim is false" in bullet
+    assert "not that it is false" in FOOTER_LINES[-1]
+    skill = (root / "skills" / "fact-check-video" / "SKILL.md").read_text(encoding="utf-8")
+    assert "unverifiable means the tool did not confirm or refute the claim, not that it is false" in skill
+    assert "the pages did not confirm the claim" not in skill
+
+
+def test_skill_names_every_reason_a_claim_is_skipped():
+    # The skill once said skipped claims were only those whose quote or time
+    # was not found; a claim with no quote or no text is skipped too.
+    from pathlib import Path
+
+    from vfc import claims as claims_module
+    from vfc.report import SKIP_REASONS
+
+    items = [
+        {"text": "Men walked on Mars.", "transcript_span": "on Mars"},
+        {"text": "Twelve astronauts landed.", "transcript_span": "twelve astronauts"},
+        {"text": "NASA landed on the Moon."},
+        {"transcript_span": "NASA landed"},
+    ]
+    skipped: list[dict] = []
+    # TRANSCRIPT has no timed words, so a found quote without a time is skipped.
+    parse_claims(json.dumps({"claims": items}), TRANSCRIPT, skipped=skipped)
+    reasons = {entry["reason"]: entry["text"] for entry in skipped}
+    codes = {
+        value
+        for name, value in vars(claims_module).items()
+        if name.startswith("SKIP_") and isinstance(value, str)
+    }
+    assert set(reasons) == codes == set(SKIP_REASONS)
+    assert reasons[claims_module.SKIP_NO_TEXT] == "NASA landed"
+
+    root = Path(__file__).resolve().parents[1]
+    skill = (root / "skills" / "fact-check-video" / "SKILL.md").read_text(encoding="utf-8")
+    line = skill.split("`skipped_claims` lists ", 1)[1].split("; name them.", 1)[0]
+    for code in codes:
+        assert f"`{code}` (" in line
+    assert "`quote_not_found` (the quoted words are not in the transcript)" in line
+    assert "`no_quote` (the model gave no quote from the transcript)" in line
+    assert "`no_text` (the model gave a quote but no claim, so `text` is that quote)" in line
+    assert "because their quote or time was not found" not in skill
+
+
+def test_readme_names_what_the_page_quote_check_folds():
+    # The README once said only whitespace is folded; quotes, dashes, NFKC
+    # forms and words broken at a line end are folded too, case is not.
+    from pathlib import Path
+
+    from vfc.quotes import quote_in_page
+
+    page = (
+        "He said “it’s 3–4 km”. Ofﬁcial­ data "
+        "is sus-\ntainable and well-\nknown, ＡＢＣ says."
+    )
+    assert quote_in_page('He said "it\'s 3-4 km".   Official data', page)
+    assert quote_in_page("sustainable", page)
+    assert quote_in_page("well-known", page)
+    assert quote_in_page("ABC says", page)
+    assert not quote_in_page("he said", page)
+    assert not quote_in_page("tainable", page)
+
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    note = readme.split("dropped in code when they are not present (", 1)[1].split(")", 1)[0]
+    for part in (
+        "runs of whitespace",
+        "curly and straight quote marks",
+        "the kind of hyphen, dash or minus sign",
+        "non-breaking spaces, soft hyphens and zero-width characters",
+        "compatibility forms under Unicode NFKC",
+    ):
+        assert part in note
+    assert "whitespace is folded; the words must still match" not in readme
+    tail = readme.split("such as full-width letters or the `ﬁ` ligature; ", 1)[1].split(".", 1)[0]
+    assert "split by a hyphen at a line end" in tail
+    assert "with its hyphen for a compound such as `well-known`" in tail
+    assert "capital letters and the words must still match" in tail
+    assert "start and end on whole words of the page)" in tail

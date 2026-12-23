@@ -15,7 +15,7 @@ import urllib.request
 from html import unescape as html_unescape
 from html.parser import HTMLParser
 
-from vfc.errors import NETWORK_ERRORS, service_error, with_retries
+from vfc.errors import NETWORK_ERRORS, ServiceError, service_error, with_retries
 from vfc.keys import env_key
 
 _SEARCH_NAMES = {
@@ -394,6 +394,17 @@ def _post_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
         return json.loads(resp.read().decode())
 
 
+def _reply_object(body, backend: str) -> dict:
+    """body when it is a JSON object. A list, string or null reply ended the
+    run with a Python traceback; it now ends it with one line, as a reply
+    that is not JSON does."""
+    if not isinstance(body, dict):
+        raise ServiceError(
+            f"The {_SEARCH_NAMES[backend]} request failed: the reply was not a JSON object"
+        )
+    return body
+
+
 def _result_items(items) -> list[dict]:
     """The results in a reply's list that are objects. A null or other value
     in the list is skipped instead of ending the run."""
@@ -410,6 +421,7 @@ def _tavily(query: str, limit: int) -> list[dict[str, str]]:
         {"api_key": env_key("TAVILY_API_KEY"), "query": query, "max_results": limit},
         {"Content-Type": "application/json"},
     )
+    body = _reply_object(body, "tavily")
     results = []
     for item in _result_items(body.get("results")):
         results.append(
@@ -428,9 +440,12 @@ def _brave(query: str, limit: int) -> list[dict[str, str]]:
         {"q": query, "count": str(limit)}
     )
     raw = _get(url, {"Accept": "application/json", "X-Subscription-Token": key or ""})
-    body = json.loads(raw)
+    body = _reply_object(json.loads(raw), "brave")
+    # A "web" part that is not an object holds no results, as one without
+    # a results list does.
+    web = body.get("web")
     results = []
-    for item in _result_items((body.get("web") or {}).get("results")):
+    for item in _result_items(web.get("results") if isinstance(web, dict) else None):
         results.append(
             {
                 "url": _text(item.get("url")),

@@ -379,6 +379,16 @@ def parse_confidence(value: Any) -> float:
     return max(0.0, min(1.0, confidence))
 
 
+def _passes(check: Callable[[str], Any] | None, raw: str) -> bool:
+    """Whether check, if any, takes raw without a ValueError."""
+    try:
+        if check is not None:
+            check(raw)
+    except ValueError:
+        return False
+    return True
+
+
 def cached_complete(
     cache: DiskCache | None,
     provider: str,
@@ -392,19 +402,16 @@ def cached_complete(
     A run stopped late, by Ctrl-C or a failed call, then costs no model
     calls for the claims and verdicts it already has. A reply that check
     rejects with ValueError is returned but not kept, so a rerun asks again.
+    A cached reply that check rejects, kept by an older vfc or a hand edit,
+    counts as missing the same way, and the new reply takes its place.
     """
     key = json.dumps([provider, model, system, user])
     if cache is not None:
         raw = cache.get("llm", key)
-        if isinstance(raw, str):
+        if isinstance(raw, str) and _passes(check, raw):
             return raw
     raw = complete(provider, model, system, user)
-    if cache is None:
-        return raw
-    try:
-        if check is not None:
-            check(raw)
-    except ValueError:
+    if cache is None or not _passes(check, raw):
         return raw
     cache.set("llm", key, raw)
     return raw
