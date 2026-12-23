@@ -284,7 +284,9 @@ def dedupe_results(results: list[dict[str, str]], limit: int) -> list[dict[str, 
     unique: list[dict[str, str]] = []
     for item in results:
         url = item.get("url") or ""
-        if not url:
+        # A URL of only spaces is no URL: kept, it took a page-fetch slot
+        # that a real result could have had.
+        if not url.strip():
             continue
         key = normalize_url(url)
         if key in seen:

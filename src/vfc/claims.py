@@ -186,6 +186,9 @@ def _unit_time(text: str) -> float | None:
 def parse_time(value: Any) -> float | None:
     """Seconds from a number, "12.5", "12,5", "0:05", "1:02:03.5" or "1h2m3s".
 
+    In a time with colons, each part after the first may be 60 at most:
+    "75:00" is 4500 s and "0:60" is 60 s, but "1:75" and "1:99:00" are
+    unreadable.
     None if unreadable.
     """
     if value is None or isinstance(value, bool):
@@ -214,6 +217,12 @@ def parse_time(value: Any) -> float | None:
         # A minus sign anywhere makes the time unreadable: "-0:05" is not
         # 5 s, though its "-0" part is not below zero as a number.
         if any(part.strip().startswith("-") for part in parts):
+            return None
+        # Minutes and seconds run to 59: "1:75" is a malformed time, not
+        # 135 s. The leading part may be any size, as in "75:00". Exactly
+        # 60 is allowed: 59.96 s rounded to whole or tenth seconds is
+        # written "0:60" or "0:60.0", and adding up the parts reads it right.
+        if any(not number <= 60 for number in numbers[1:]):
             return None
         seconds = 0.0
         for number in numbers:

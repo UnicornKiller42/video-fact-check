@@ -31,6 +31,9 @@ VERDICT_COLORS = {
 
 
 NO_SOURCE_NOTE = "No verified source quote."
+# A source with neither a title nor a URL, as a hand-edited report.json
+# may hold, still needs a line above its quote.
+NO_LINK_NOTE = "Source without a link"
 # The closing note of report.md and report.html, one sentence per line.
 # A claim without a verified quote is still searched and judged; the
 # pipeline marks it unverifiable, so the note says that rather than that
@@ -309,16 +312,21 @@ def _md_line(value: Any) -> str:
     return _md_escape(" ".join(str(value).split()))
 
 
-def _md_quote_line(line: str) -> str:
-    """One quote line as plain text: "+ 12 percent", "- 3 degrees", "1969. That
-    year" and "=====" would otherwise become a list or a heading, and the
-    sign would be lost. Leading spaces would make an indented code block."""
-    escaped = _md_escape(line.strip())
+def _md_no_block_start(escaped: str) -> str:
+    """Escaped text that starts a line, kept as plain text: a leading "-", "+"
+    or "=", or the "." or ")" after a leading number, gets a backslash."""
     return _MD_BLOCK_START.sub(
         lambda m: "\\" + m.group(1) if m.group(1) else m.group(2) + "\\" + m.group(3),
         escaped,
         count=1,
     )
+
+
+def _md_quote_line(line: str) -> str:
+    """One quote line as plain text: "+ 12 percent", "- 3 degrees", "1969. That
+    year" and "=====" would otherwise become a list or a heading, and the
+    sign would be lost. Leading spaces would make an indented code block."""
+    return _md_no_block_start(_md_escape(line.strip()))
 
 
 def _md_blockquote(text: str, indent: str = "  ") -> list[str]:
@@ -333,6 +341,16 @@ def _source_title(item: dict[str, Any]) -> str:
     return "" if title == str(item.get("url") or "").strip() else title
 
 
+def _source_url(item: dict[str, Any]) -> str:
+    """The source's URL as written, or "" when there is none.
+
+    A URL of only spaces or line breaks is no URL either. Shown as one, it
+    left an empty code span or "( )" after the title in both reports.
+    """
+    url = str(item.get("url") or "")
+    return url if url.strip() else ""
+
+
 def _md_source(item: dict[str, Any]) -> str:
     """Source line: the page title as link text, or the bare URL without one.
 
@@ -340,10 +358,15 @@ def _md_source(item: dict[str, Any]) -> str:
     inside link text is not allowed. The <...> destination keeps URLs with
     parentheses or spaces inside the link.
     """
-    url = str(item.get("url") or "")
+    url = _source_url(item)
     title = _MD_SPECIAL.sub(r"\\\1", show_controls(_source_title(item)))
-    if _is_web_url(url):
+    if url and _is_web_url(url):
         return f"[{title}]({_md_autolink(url)})" if title else _md_autolink(url)
+    # Without a link the title starts the list item, where "1. Intro" or
+    # "- Notes" would become a list inside it.
+    title = _md_no_block_start(title)
+    if not url:
+        return title or NO_LINK_NOTE
     return f"{title} ({_md_code(url)})" if title else _md_code(url)
 
 
@@ -430,7 +453,7 @@ def render_html(report: dict[str, Any]) -> str:
         # says it too, out of sight.
         quotes: list[str] = []
         for item in claim.get("evidence") or []:
-            url = str(item.get("url") or "")
+            url = _source_url(item)
             # A quote of several lines, such as table rows, keeps its breaks
             # as report.md does; HTML would run the lines together.
             # Blank lines at either end are dropped and a run of them is one
@@ -441,7 +464,9 @@ def render_html(report: dict[str, Any]) -> str:
                 lines.pop()
             quote = "<br>".join(_h(line) for line in lines)
             title = _h(_source_title(item))
-            if _is_web_url(url):
+            if not url:
+                link = title or html.escape(NO_LINK_NOTE)
+            elif _is_web_url(url):
                 link = f'<a href="{html.escape(url)}">{title or _h(url)}</a>'
             else:
                 link = f"{title} (<bdi>{_h(url)}</bdi>)" if title else _h(url)
