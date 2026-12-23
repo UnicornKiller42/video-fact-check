@@ -130,9 +130,53 @@ def _file_content_key(source: str) -> str | None:
     return f"file-sha256:{digest.hexdigest()}"
 
 
+def _readable_transcript(value: Any) -> bool:
+    """Whether a cached transcript has the shape vfc writes.
+
+    That is a dict with a "text" string, a "words" list of word objects, or
+    both. Any other JSON value, from a hand edit or another tool's file,
+    ended the run with AttributeError, or as {"segments": ...} gave "No
+    speech found" for a video full of speech. So did a words list of plain
+    strings, as its entries were left out as unreadable. Such an entry counts
+    as missing, so the video is transcribed again and the new transcript
+    takes its place.
+    """
+    if not isinstance(value, dict):
+        return False
+    text = value.get("text")
+    words = value.get("words")
+    if text is not None and not isinstance(text, str):
+        return False
+    if words is not None and not isinstance(words, list):
+        return False
+    if isinstance(words, list) and not all(isinstance(word, dict) for word in words):
+        return False
+    return isinstance(text, str) or isinstance(words, list)
+
+
+def _readable_hits(value: Any) -> bool:
+    """Whether cached search results have the shape vfc writes.
+
+    That is a list of result objects, each with a "url" string. A dict, a
+    list of plain links or a URL that is not text, from a hand edit or
+    another tool's file, ended the run with AttributeError after the paid
+    calls. Such an entry counts as missing, so the claim is searched again
+    and the new results take its place. An empty list was never kept, as
+    no results is often a passing outage, so it is searched again too.
+    """
+    if not isinstance(value, list) or not value:
+        return False
+    return all(isinstance(hit, dict) and isinstance(hit.get("url"), str) for hit in value)
+
+
+def _transcript_at(cache: DiskCache, key: str) -> Any | None:
+    transcript = cache.get("transcript", key)
+    return transcript if _readable_transcript(transcript) else None
+
+
 def _cached_transcript(cache: DiskCache, keys: list[str]) -> Any | None:
     for key in keys:
-        transcript = cache.get("transcript", key)
+        transcript = _transcript_at(cache, key)
         if transcript is not None:
             return transcript
     return None
@@ -152,7 +196,7 @@ def _find_transcript(
     own = None
     if not normalize_url(source):
         own = transcript_cache_key(source)
-        transcript = cache.get("transcript", own)
+        transcript = _transcript_at(cache, own)
         if transcript is not None:
             return transcript, [own]
     keys = transcript_cache_keys(source)
@@ -565,7 +609,7 @@ def run(
         # Results from one backend must not answer for another one.
         search_key = f"{backend}\n{query}"
         hits = cache.get("search", search_key)
-        if not hits:
+        if not _readable_hits(hits):
             hits = search(query, limit=SEARCH_RESULTS, backend=backend)
             # No results is often a rate limit or a passing outage, so it
             # is not kept: a rerun searches again instead of reusing nothing.
@@ -680,11 +724,28 @@ def _check_out_dir(out_dir: Path) -> None:
     # write_report makes the folder; this checks the nearest existing one.
     existing = out_dir.absolute()
     while not existing.exists() and existing != existing.parent:
+        # A link to nothing makes the folder's mkdir fail with "File
+        # exists" once the reports are written, after every paid call.
+        if existing.is_symlink():
+            where = "it" if existing == out_dir.absolute() else show_path(existing)
+            raise SystemExit(f"Cannot write reports to {show_path(out_dir)}: {where} is a broken link")
         existing = existing.parent
     if not existing.is_dir():
         raise SystemExit(f"Cannot write reports to {show_path(out_dir)}: Not a directory")
     if not os.access(existing, os.W_OK | os.X_OK):
         raise SystemExit(f"Cannot write reports to {show_path(out_dir)}: Permission denied")
+    # A folder in a report's place is refused by _write_report as well, but
+    # only at the end. A link to a folder is not refused, as there.
+    if existing == out_dir.absolute():
+        for name in REPORT_NAMES:
+            final = out_dir / name
+            if final.is_dir() and not final.is_symlink():
+                raise SystemExit(
+                    f"Cannot write reports to {show_path(out_dir)}: {name} is a folder, not a file"
+                )
+
+
+REPORT_NAMES = ("report.html", "report.md", "report.json")
 
 
 def write_report(report: dict, out_dir: Path) -> None:

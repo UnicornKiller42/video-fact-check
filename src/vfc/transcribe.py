@@ -643,11 +643,34 @@ def _cached_whisper_request(chunk: Path, cache: DiskCache | None) -> dict[str, A
     digest = hashlib.sha256(chunk.read_bytes()).hexdigest()
     key = f"{WHISPER_MODEL}\n{digest}"
     payload = cache.get("whisper-chunk", key)
-    if isinstance(payload, dict):
+    if _readable_chunk(payload):
         return payload
     payload = _whisper_request(chunk)
     cache.set("whisper-chunk", key, payload)
     return payload
+
+
+def _readable_chunk(value: Any) -> bool:
+    """Whether a cached Whisper reply has the shape the API sends.
+
+    That is a dict with a "text" string, a "words" list of word objects, or
+    both. A reply like {"text": 5}, from a hand edit or another tool's file,
+    ended the run with AttributeError, and one like {"words": "x"} or
+    {"segments": 3} left that ten minutes out of the transcript. Such an
+    entry counts as missing, so the chunk is uploaded again and the new
+    reply takes its place.
+    """
+    if not isinstance(value, dict):
+        return False
+    text = value.get("text")
+    words = value.get("words")
+    if text is not None and not isinstance(text, str):
+        return False
+    if words is not None and not isinstance(words, list):
+        return False
+    if isinstance(words, list) and not all(isinstance(word, dict) for word in words):
+        return False
+    return isinstance(text, str) or isinstance(words, list)
 
 
 def _whisper_request(chunk: Path) -> dict[str, Any]:

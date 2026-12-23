@@ -7,6 +7,7 @@ import json
 import math
 import re
 import unicodedata
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -146,6 +147,26 @@ def _seconds(value: Any, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
     return seconds if math.isfinite(seconds) else default
+
+
+def _confidence_percent(value: Any) -> int | None:
+    """The confidence as a whole percentage for both reports, or None.
+
+    Rounded half up from the value as written, so 0.125 is 13% in report.html
+    and 0.13 in report.md alike. Only exactly 1 shows as 100% and only exactly
+    0 as 0%: 0.996 rounded to "100%" claimed a certainty the model never gave.
+    A bool, NaN or infinity is no confidence; report.json has true or null.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    # Kept in 0..1 as parse_confidence keeps it, for a hand-edited report.json.
+    value = min(max(value, 0), 1)
+    percent = int((Decimal(repr(value)) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    if 0 < value < 1:
+        percent = min(max(percent, 1), 99)
+    return percent
 
 
 def _is_web_url(url: str) -> bool:
@@ -354,8 +375,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{format_timestamp(start)}–{format_timestamp(end)}",
         )
         verdict = claim.get("verdict") or "unverifiable"
-        confidence = claim.get("confidence")
-        conf = f"{float(confidence):.2f}" if isinstance(confidence, (int, float)) else "n/a"
+        percent = _confidence_percent(claim.get("confidence"))
+        conf = "n/a" if percent is None else f"{percent // 100}.{percent % 100:02d}"
         lines.append(f"## {index}. {_md_line(claim.get('text', ''))}")
         lines.append("")
         lines.append(f"- Time: {md_stamp}")
@@ -400,8 +421,8 @@ def render_html(report: dict[str, Any]) -> str:
             start,
             f"{format_timestamp(start)}–{format_timestamp(end)}",
         )
-        confidence = claim.get("confidence")
-        conf = f"{float(confidence):.0%}" if isinstance(confidence, (int, float)) else "n/a"
+        percent = _confidence_percent(claim.get("confidence"))
+        conf = "n/a" if percent is None else f"{percent}%"
         # A bare "80%" after the verdict says nothing to a screen reader; the
         # hidden word reads it as "80% confidence" and leaves the look alone.
         # The verdict badge sits above the claim's heading, so a screen reader

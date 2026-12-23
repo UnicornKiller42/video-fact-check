@@ -129,3 +129,29 @@ def test_cli_rerun_after_whisper_429_pays_only_for_the_missing_chunk(
     uploaded.clear()
     cli.main(argv)
     assert uploaded == []
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"text": 5},
+        {"words": "x"},
+        {"segments": 3},
+        {"text": "part 0", "words": {"0": "w0"}},
+        {"text": "part 0", "words": ["w0"]},
+        {"text": ["part", "0"], "words": []},
+    ],
+)
+def test_cached_chunk_with_the_wrong_shape_is_uploaded_again(entry, audio, monkeypatch, tmp_path):
+    cache = DiskCache(tmp_path / "cache")
+    uploaded = []
+    _fake_whisper(monkeypatch, uploaded)
+    transcribe_mod.transcribe(audio, cache=cache)
+    for path in (tmp_path / "cache" / "whisper-chunk").iterdir():
+        path.write_text(json.dumps(entry))
+
+    uploaded.clear()
+    result = transcribe_mod.transcribe(audio, cache=cache)
+    assert uploaded == [0, 1, 2]
+    assert result["text"] == "part 0 part 1 part 2"
+    assert [w["start"] for w in result["words"]] == [3.0, 603.0, 1203.0]
