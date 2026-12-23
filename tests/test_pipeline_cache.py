@@ -105,10 +105,10 @@ def test_failed_page_fetch_not_cached(fakes, tmp_path, monkeypatch):
 
     monkeypatch.setattr(pipeline, "fetch_page", flaky_fetch)
     _run(str(clip), tmp_path)
-    assert DiskCache(tmp_path / "cache").get("page", "https://example.test/a") is None
+    assert DiskCache(tmp_path / "cache").get(pipeline.PAGE_CACHE, "https://example.test/a") is None
     _run(str(clip), tmp_path)
     assert len(attempts) == 2
-    assert DiskCache(tmp_path / "cache").get("page", "https://example.test/a") == "page text"
+    assert DiskCache(tmp_path / "cache").get(pipeline.PAGE_CACHE, "https://example.test/a") == "page text"
 
 
 def test_page_with_no_text_is_fetched_again(fakes, tmp_path, monkeypatch):
@@ -125,13 +125,13 @@ def test_page_with_no_text_is_fetched_again(fakes, tmp_path, monkeypatch):
     _run(str(clip), tmp_path)
     _run(str(clip), tmp_path)
     assert len(attempts) == 2
-    assert DiskCache(tmp_path / "cache").get("page", "https://example.test/a") == "page text"
+    assert DiskCache(tmp_path / "cache").get(pipeline.PAGE_CACHE, "https://example.test/a") == "page text"
 
 
 def test_blank_page_cached_by_an_older_run_is_fetched_again(fakes, tmp_path, monkeypatch):
     clip = tmp_path / "clip.mp4"
     clip.write_text("x")
-    DiskCache(tmp_path / "cache").set("page", "https://example.test/a", "  \n")
+    DiskCache(tmp_path / "cache").set(pipeline.PAGE_CACHE, "https://example.test/a", "  \n")
     attempts = []
 
     def fetch(url):

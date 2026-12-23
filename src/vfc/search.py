@@ -30,40 +30,169 @@ _SEARCH_NAMES = {
 # sit inside a word or sentence, so "<a>Berlin</a>, the" is "Berlin, the".
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "body", "br", "caption",
-    "dd", "details", "div", "dl", "dt", "figcaption", "figure", "footer",
-    "form", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr",
-    "html", "img", "li", "main", "nav", "ol", "option", "p", "pre",
-    "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead",
-    "title", "tr", "ul",
+    "center", "dd", "details", "dialog", "dir", "div", "dl", "dt",
+    "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3",
+    "h4", "h5", "h6", "head", "header", "hgroup", "hr", "html", "img",
+    "legend", "li", "listing", "main", "menu", "nav", "ol", "optgroup",
+    "option", "p", "pre", "search", "section", "summary", "table", "tbody",
+    "td", "tfoot", "th", "thead", "title", "tr", "ul", "xmp",
 }
 
 
+# Elements with no end tag, which hold no text and so hide none.
+_VOID_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+    "meta", "param", "source", "track", "wbr",
+}
+
+# Elements in whose box a new <li>, <dd> or <dt> starts a nested list
+# rather than ending the one around them, as a browser parses them.
+_LIST_SCOPE = {
+    "applet", "article", "aside", "blockquote", "body", "button", "caption",
+    "center", "colgroup", "details", "dialog", "dir", "dl", "fieldset",
+    "figcaption", "figure", "footer", "form", "frameset", "h1", "h2", "h3",
+    "h4", "h5", "h6", "head", "header", "hgroup", "html", "iframe",
+    "listing", "main", "marquee", "menu", "nav", "noembed", "noframes",
+    "object", "ol", "plaintext", "pre", "search", "section", "select",
+    "summary", "table", "tbody", "td", "template", "textarea", "tfoot", "th",
+    "thead", "title", "tr", "ul", "xmp",
+}
+_TABLE_SCOPE = {"html", "table", "template"}
+
+# What a start tag ends, as a browser ends an element left open: each
+# entry is (elements it ends, elements it does not reach past, or None
+# when it ends them only as the innermost open element). A new
+# <li> ends an open <li> with all inside it, so "<li hidden><p>a<li>b"
+# hides only "a"; a block tag ends an open <p>, a <tr> an open row.
+_ENDS = [
+    ({"p"}, {"applet", "button", "caption", "html", "marquee", "object", "table", "td", "template", "th"}),
+    ({"li"}, _LIST_SCOPE),
+    ({"dd", "dt"}, _LIST_SCOPE),
+    ({"td", "th"}, _TABLE_SCOPE),
+    ({"tr", "td", "th"}, _TABLE_SCOPE),
+    ({"tbody", "thead", "tfoot", "tr", "td", "th"}, _TABLE_SCOPE),
+    ({"option"}, None),
+    ({"option", "optgroup"}, None),
+    ({"rp", "rt"}, {"html", "ruby", "template"}),
+]
+# The _ENDS entries each start tag uses: every block tag ends an open <p>.
+_ENDED_BY = {tag: [0] for tag in _BLOCK_TAGS - {"br", "img"}}
+_ENDED_BY.update({
+    "li": [0, 1], "dd": [0, 2], "dt": [0, 2], "td": [0, 3], "th": [0, 3],
+    "tr": [0, 4], "tbody": [0, 5], "thead": [0, 5], "tfoot": [0, 5],
+    "option": [0, 6], "optgroup": [0, 7], "rp": [8], "rt": [8],
+})
+
+
+def _is_hidden(tag, attrs) -> bool:
+    """True for an element a browser does not show, nor anything in it.
+
+    hidden="until-found" is left in: a visitor can open it, as with a
+    closed <details>. Class names and style sheets are not read.
+    """
+    found = dict(attrs)
+    if tag == "template" or (tag == "dialog" and "open" not in found):
+        return True
+    if "hidden" in found and (found["hidden"] or "").strip().lower() != "until-found":
+        return True
+    for rule in (found.get("style") or "").split(";"):
+        name, _, value = rule.partition(":")
+        value = value.lower().replace("!important", "").strip()
+        if (name.strip().lower(), value) in {("display", "none"), ("visibility", "hidden")}:
+            return True
+    return False
+
+
 class _TextExtractor(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, hide: bool = True) -> None:
         super().__init__()
         self.parts: list[str] = []
+        self._hide = hide
         self._skip = 0
+        # Open elements inside a hidden one, the hidden one first, each with
+        # the place in this list of the first element each _ENDS entry would
+        # end, or -1. Kept so that each tag costs the same however deep the
+        # hidden element's insides are left open.
+        self._hidden: list[tuple[str, tuple[int, ...]]] = []
+        self._open: dict[str, int] = {}
+
+    def _end_hidden(self, tag: str) -> None:
+        self._hidden = []
+        self._open = {}
+        if tag in _BLOCK_TAGS:
+            self.parts.append(" ")
+
+    def _push(self, tag: str) -> None:
+        above = self._hidden[-1][1] if self._hidden else (-1,) * len(_ENDS)
+        at = len(self._hidden)
+        reach = tuple(
+            (at if was < 0 else was) if tag in ends
+            else -1 if stops is None or tag in stops else was
+            for (ends, stops), was in zip(_ENDS, above)
+        )
+        self._hidden.append((tag, reach))
+        self._open[tag] = self._open.get(tag, 0) + 1
+
+    def _close_from(self, at: int) -> None:
+        """Close the open element at place at in the hidden list, with all
+        inside it, and end the hiding when that was the hidden element."""
+        first = self._hidden[0][0]
+        while len(self._hidden) > at:
+            tag, _ = self._hidden.pop()
+            self._open[tag] -= 1
+        if not self._hidden:
+            self._end_hidden(first)
 
     def handle_starttag(self, tag, attrs):
-        if tag in {"script", "style", "noscript"}:
+        if self._hidden:
+            reach = self._hidden[-1][1]
+            ended = [reach[i] for i in _ENDED_BY.get(tag, ()) if reach[i] >= 0]
+            if ended:
+                self._close_from(min(ended))
+        if self._hidden:
+            if tag not in _VOID_TAGS:
+                self._push(tag)
+        elif tag in {"script", "style", "noscript"}:
             self._skip += 1
+        elif self._hide and tag not in _VOID_TAGS and _is_hidden(tag, attrs):
+            if tag in _BLOCK_TAGS:
+                self.parts.append(" ")
+            self._push(tag)
         elif tag in _BLOCK_TAGS:
             self.parts.append(" ")
 
     def handle_endtag(self, tag):
+        if self._hidden:
+            first = self._hidden[0][0]
+            if tag in _VOID_TAGS:
+                return
+            if self._open.get(tag):
+                # Ends the element and any left open inside it.
+                at = len(self._hidden) - 1
+                while self._hidden[at][0] != tag:
+                    at -= 1
+                self._close_from(at)
+                return
+            # The end of an element around the hidden one ends it too.
+            self._end_hidden(first)
         if tag in {"script", "style", "noscript"} and self._skip:
             self._skip -= 1
         elif tag in _BLOCK_TAGS:
             self.parts.append(" ")
 
     def handle_data(self, data):
-        if not self._skip:
+        if not self._skip and not self._hidden:
             self.parts.append(data)
 
 
-def html_to_text(html: str) -> str:
-    """The page's visible text on one line, words split as a browser shows them."""
-    parser = _TextExtractor()
+def html_to_text(html: str, hide: bool = True) -> str:
+    """The page's visible text on one line, words split as a browser shows them.
+
+    With hide=False the text of hidden elements is kept, for a search
+    result's title or snippet: a short string, not a page, where a tag
+    written as text would otherwise hide every word after it.
+    """
+    parser = _TextExtractor(hide)
     parser.feed(html)
     parser.close()
     return " ".join("".join(parser.parts).split())
@@ -327,10 +456,36 @@ def _get(
             raw = resp.read(_PAGE_BYTES)
         else:
             raw = resp.read()
+        if page and (marked := _bom_charset(raw)):
+            bom, charset = marked
+            return raw[len(bom) :].decode(charset, errors="replace")
         charset = resp.headers.get_content_charset()
         if page and not charset:
             charset = _meta_charset(raw)
         return raw.decode(_known_charset(charset), errors="replace")
+
+
+# Byte order marks and the encoding each one names, the ones browsers know.
+_BOMS = (
+    (codecs.BOM_UTF8, "utf-8"),
+    (codecs.BOM_UTF16_LE, "utf-16-le"),
+    (codecs.BOM_UTF16_BE, "utf-16-be"),
+)
+
+
+def _bom_charset(raw: bytes) -> tuple[bytes, str] | None:
+    """The byte order mark a page starts with and its encoding, or None.
+
+    Browsers read a page by its mark before any charset in the header or a
+    <meta> tag. A UTF-8 page sent with "charset=ISO-8859-1" was read as
+    Windows-1252, so "Café" became "CafÃ©" and the text began with "ï»¿",
+    and a UTF-16 page came out as one letter and a NUL at a time. No quote
+    with an accent, or from a UTF-16 page, passed the verbatim check.
+    """
+    for bom, charset in _BOMS:
+        if raw.startswith(bom):
+            return bom, charset
+    return None
 
 
 # <meta charset="..."> or <meta http-equiv="Content-Type" content="...;
@@ -476,7 +631,7 @@ def _markup_text(value) -> str:
     the entities and tags as written, and "<b>Apollo</b>&#x27;s" became
     "Apollo 's". Tavily sends plain text and does not come through here.
     """
-    return html_to_text(value) if isinstance(value, str) else ""
+    return html_to_text(value, hide=False) if isinstance(value, str) else ""
 
 
 def parse_duckduckgo_html(html: str, limit: int = 5) -> list[dict[str, str]]:

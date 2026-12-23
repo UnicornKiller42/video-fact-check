@@ -224,6 +224,13 @@ PER_CHUNK_NOTE = "1 call per 10 minutes of audio"
 SEARCH_RESULTS = 5
 SOURCES_PER_CLAIM = 3
 
+# Cache folder for the text of fetched pages. Raise its number when a
+# change to fetch_page or html_to_text gives cached pages other text, as
+# reading a page by its byte order mark and more block tags did (v2) and
+# leaving out hidden elements did (v3), so they are fetched again. Search
+# results, transcripts and replies stay.
+PAGE_CACHE = "page-v3"
+
 
 def estimate_calls(
     *,
@@ -656,7 +663,7 @@ def run(
             url = hit.get("url") or ""
             if not is_fetchable_url(url):
                 continue
-            page = cache.get("page", url)
+            page = cache.get(PAGE_CACHE, url)
             # A page without text is often a block page or a passing error,
             # so it is fetched again instead of read from the cache. Older
             # runs did cache such pages, so a blank entry counts as missing.
@@ -667,7 +674,7 @@ def run(
                     continue
                 if not isinstance(page, str) or not page.strip():
                     continue
-                cache.set("page", url, page)
+                cache.set(PAGE_CACHE, url, page)
             pages[url] = page
             titles[url] = " ".join(_verdict_text(hit.get("title")).split())
             passages.append(
