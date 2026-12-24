@@ -291,18 +291,25 @@ def _md_bare_link(link: str) -> str:
     return f"<{link}>"  # e-mail autolink; its characters need no encoding
 
 
+def _bare_links(text: str) -> list[tuple[int, str]]:
+    """Each bare link or e-mail address in the text: [(where it starts, link)]."""
+    found = []
+    for match in _BARE_LINK.finditer(text):
+        link = _trim_link(match.group(0))
+        # "Awww..." trims to "www", which is no link: as "<www>" it was raw HTML.
+        if link and link.casefold() not in ("www", "www.", "http://", "https://"):
+            found.append((match.start(), link))
+    return found
+
+
 def _md_escape(value: Any) -> str:
     text = str(value)
     out: list[str] = []
     position = 0
-    for match in _BARE_LINK.finditer(text):
-        link = _trim_link(match.group(0))
-        # "Awww..." trims to "www", which is no link: as "<www>" it was raw HTML.
-        if not link or link.casefold() in ("www", "www.", "http://", "https://"):
-            continue
-        out.append(_MD_SPECIAL.sub(r"\\\1", show_controls(text[position : match.start()])))
+    for start, link in _bare_links(text):
+        out.append(_MD_SPECIAL.sub(r"\\\1", show_controls(text[position:start])))
         out.append(_md_bare_link(link))
-        position = match.start() + len(link)
+        position = start + len(link)
     out.append(_MD_SPECIAL.sub(r"\\\1", show_controls(text[position:])))
     return "".join(out)
 
@@ -336,8 +343,16 @@ def _md_blockquote(text: str, indent: str = "  ") -> list[str]:
 
 
 def _source_title(item: dict[str, Any]) -> str:
-    """The page title on one line, or "" when there is none or it only repeats the URL."""
+    """The page title on one line, or "" when there is none or it shows a link.
+
+    The title is the text of the source link. A page titled with another
+    site's address, such as "https://www.nasa.gov/apollo", would pass for a
+    link there, so the source's own URL is shown instead. A title that only
+    repeats the URL is dropped the same way.
+    """
     title = " ".join(str(item.get("title") or "").split())
+    if any("://" in link or link.casefold().startswith("www.") for _, link in _bare_links(title)):
+        return ""
     return "" if title == str(item.get("url") or "").strip() else title
 
 

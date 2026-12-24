@@ -74,8 +74,40 @@ def test_link_in_title_is_not_a_nested_link():
     md = render_markdown(
         _report([{"url": "https://example.test/x", "title": "See https://other.test/a_b now"}])
     )
-    # A link inside link text breaks the outer link, so no <...> autolink here.
-    assert _source_lines(md) == ["- [See https://other.test/a\\_b now](<https://example.test/x>)"]
+    # A link inside link text breaks the outer link, and the title would pass
+    # for the link's address, so the source's own URL is shown instead.
+    assert _source_lines(md) == ["- <https://example.test/x>"]
+
+
+def test_title_showing_another_address_does_not_hide_the_url():
+    titles = [
+        "https://www.nasa.gov/apollo",
+        "Apollo 11 record: http://www.nasa.gov/apollo",
+        "www.nasa.gov",
+        "WWW.NASA.GOV - Apollo",
+    ]
+    evidence = [{"url": "https://evil.example.test/x", "title": title} for title in titles]
+    md = render_markdown(_report(evidence))
+    assert _source_lines(md) == ["- <https://evil.example.test/x>"] * len(titles)
+    page = render_html(_report(evidence))
+    assert "nasa" not in page.lower()
+    assert page.count(
+        '<a href="https://evil.example.test/x">https://evil.example.test/x</a>'
+    ) == len(titles)
+
+
+def test_title_with_words_like_links_stays():
+    evidence = [
+        {"url": "https://example.test/a", "title": "Awww... the Moon"},
+        {"url": "https://example.test/b", "title": "Mail press@example.test"},
+        {"url": "https://example.test/c", "title": "nasa.gov Apollo"},
+    ]
+    md = render_markdown(_report(evidence))
+    assert _source_lines(md) == [
+        "- [Awww... the Moon](<https://example.test/a>)",
+        "- [Mail press@example.test](<https://example.test/b>)",
+        "- [nasa.gov Apollo](<https://example.test/c>)",
+    ]
 
 
 def test_multiline_title_stays_on_one_line():
