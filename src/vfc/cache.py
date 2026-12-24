@@ -20,7 +20,14 @@ class DiskCache:
         self._write_failed = False
 
     def _path(self, namespace: str, key: str) -> Path:
-        digest = hashlib.sha256(f"{namespace}\n{key}".encode()).hexdigest()
+        # surrogatepass: a key may hold a lone surrogate, as a claim does
+        # when the model's reply splits an emoji ("\ud83d"), or a file path
+        # with bytes that are not UTF-8. Plain UTF-8 refused it with
+        # UnicodeEncodeError, a traceback after the paid calls. Every other
+        # key hashes to the same name as before.
+        digest = hashlib.sha256(
+            f"{namespace}\n{key}".encode("utf-8", "surrogatepass")
+        ).hexdigest()
         folder = self.root / namespace
         folder.mkdir(parents=True, exist_ok=True)
         return folder / f"{digest}.json"

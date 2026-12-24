@@ -264,6 +264,10 @@ def search_query(text: str) -> str:
     """The claim as a query the search services take: on one line, at most
     MAX_QUERY_WORDS words and MAX_QUERY_CHARS characters, cut between words,
     with no search operators in it."""
+    # A lone surrogate, half an emoji the model's reply split, cannot be
+    # sent: urlencode refused it, which ended a Brave or DuckDuckGo run. It
+    # becomes a space, so it never joins the words on either side.
+    text = re.sub("[\ud800-\udfff]", " ", text)
     words = [word for word in map(_plain_word, text.split()) if word][:MAX_QUERY_WORDS]
     query = ""
     for word in words:
