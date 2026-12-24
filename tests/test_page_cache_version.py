@@ -51,6 +51,7 @@ def test_page_cached_by_an_older_vfc_is_fetched_again(monkeypatch, tmp_path):
     cache = DiskCache(tmp_path / "cache")
     cache.set("page", URL, "ï»¿CafÃ© today")
     cache.set("page-v2", URL, "Café today Draft never shown")
+    cache.set("page-v3", URL, "Café today Draft never shown")
     cache.set("search", f"fake\n{CLAIM}", [{"url": URL}])
     fetches, searches, asked = [], [], []
     _run(monkeypatch, tmp_path, fetches, searches, asked)
@@ -67,4 +68,7 @@ def test_page_cached_by_an_older_vfc_is_fetched_again(monkeypatch, tmp_path):
 def test_readme_names_the_page_folder():
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert f"cache's `{pipeline.PAGE_CACHE}` folder" in readme
-    assert "The `page` and `page-v2` folders an older vfc wrote are no longer read" in readme
+    assert (
+        "The `page`, `page-v2` and `page-v3` folders an older vfc wrote are no longer read"
+        in readme
+    )

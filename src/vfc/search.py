@@ -451,7 +451,8 @@ def dedupe_results(results: list[dict[str, str]], limit: int) -> list[dict[str, 
 
 # Content types read as page text. A PDF, image or video decoded as text is
 # noise to the model, and a video link can be gigabytes. A page with no
-# Content-Type counts as text/plain.
+# Content-Type, or one that is empty or not a media type, is let through
+# and read as HTML. Of two Content-Type headers the first counts.
 _PAGE_TYPES = {"text/html", "text/plain", "application/xhtml+xml"}
 # Only the start of a page goes to the model, so a long one is not read whole.
 _PAGE_BYTES = 5_000_000
@@ -466,21 +467,113 @@ def _get(
         or {"User-Agent": "video-fact-check/1.0 (research; +https://github.com)"},
     )
     open_url = opener.open if opener is not None else urllib.request.urlopen
+    plain = False
     with open_url(req, timeout=30) as resp:
         if page:
             content_type = resp.headers.get_content_type()
             if content_type not in _PAGE_TYPES:
                 raise ValueError(f"not a web page: {content_type}")
             raw = resp.read(_PAGE_BYTES)
+            # Sent as text/plain, a page is shown by a browser as written, so
+            # it is not read as HTML. Read so, an RFC's "<http://...>" or a
+            # "len<max" took the words after it for a tag and dropped them,
+            # and an unclosed "<style" in a code sample hid the rest of the
+            # page. get_content_type() says text/plain for a missing, empty
+            # or broken header too, so the header itself is read here.
+            plain = _media_type(resp.headers.get("Content-Type")) == "text/plain"
         else:
             raw = resp.read()
         if page and (marked := _bom_charset(raw)):
             bom, charset = marked
-            return raw[len(bom) :].decode(charset, errors="replace")
-        charset = resp.headers.get_content_charset()
-        if page and not charset:
-            charset = _meta_charset(raw)
-        return raw.decode(_known_charset(charset), errors="replace")
+            text = raw[len(bom) :].decode(charset, errors="replace")
+        else:
+            charset = resp.headers.get_content_charset()
+            if plain and not charset and not _starts_as_html(raw.decode("latin-1")):
+                text = _utf8_or_cp1252(raw)
+            else:
+                if page and not charset:
+                    charset = _meta_charset(raw)
+                text = raw.decode(_known_charset(charset), errors="replace")
+    if not page:
+        return text
+    # HTML sent as text/plain, as raw.githubusercontent.com sends it, is
+    # read as HTML: as written, its markup reached the model and no quote
+    # of its text passed the verbatim check.
+    if plain and not _starts_as_html(text):
+        return " ".join(text.split())
+    return html_to_text(text)
+
+
+def _media_type(header) -> str:
+    """The media type a Content-Type header names, lowercased, or ""."""
+    return str(header or "").split(";", 1)[0].strip().lower()
+
+
+_SPACE = " \t\r\n\f"
+# A tag only an HTML page starts with, its name followed by a space, ">"
+# or "/", so "<htmlish>" or "<header>" in plain text does not count.
+_HTML_TAG = re.compile(
+    rf"<(?:!doctype[{_SPACE}]+html|html|head|body|meta|title)(?=[{_SPACE}/>])",
+    re.IGNORECASE,
+)
+
+
+def _starts_as_html(text: str) -> bool:
+    """Whether text starts as an HTML page does: after spaces, <!--
+    comments --> and an <?xml ...?> prolog, with <!doctype html>, <html>,
+    <head>, <body>, <meta> or <title>. Prose such as "Use <html> to start
+    a page." does not."""
+    at = 0
+    while True:
+        while at < len(text) and text[at] in _SPACE:
+            at += 1
+        if text.startswith("<!--", at):
+            close = "-->"
+        elif text.startswith("<?", at):
+            close = ">"
+        else:
+            return bool(_HTML_TAG.match(text, at))
+        end = text.find(close, at + 2)
+        if end < 0:
+            return False
+        at = end + len(close)
+
+
+# One whole UTF-8 character of two to four bytes, see _utf8_or_cp1252.
+_UTF8_MULTIBYTE = re.compile(
+    rb"[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]"
+    rb"|[\xe1-\xec\xee\xef][\x80-\xbf]{2}|\xed[\x80-\x9f][\x80-\xbf]"
+    rb"|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}"
+)
+# The bytes below 0x80, deleted to count the bad bytes left.
+_ASCII = bytes(range(0x80))
+
+
+def _utf8_or_cp1252(raw: bytes) -> str:
+    """A text/plain page that names no charset, read as browsers read one:
+    as UTF-8, or as Windows-1252 when it has more non-ASCII bytes outside
+    UTF-8 characters than UTF-8 characters of two to four bytes. Read as
+    UTF-8 only, "Café" in Latin-1 got a U+FFFD mark and no quote with an
+    accent passed the verbatim check. Reading UTF-8 as Windows-1252 breaks
+    one character for each UTF-8 character, and reading Windows-1252 as
+    UTF-8 about one for each bad byte, so the page is read the way that
+    breaks fewer. A UTF-8 page with one stray bad byte stays UTF-8, with a
+    U+FFFD mark for that byte only, and a Windows-1252 page whose "é\xa0»"
+    or "É”" happens to form one UTF-8 character is still Windows-1252. A
+    character cut in half at _PAGE_BYTES is dropped."""
+    body = raw
+    if len(raw) >= _PAGE_BYTES:
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        decoder.decode(raw[-3:])
+        body = raw[: len(raw) - len(decoder.getstate()[0])]
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        rest, good = _UTF8_MULTIBYTE.subn(b"", body)
+        bad = len(rest.translate(None, _ASCII))
+        if bad <= good:
+            return body.decode("utf-8", errors="replace")
+        return raw.decode("cp1252", errors="replace")
 
 
 # Byte order marks and the encoding each one names, the ones browsers know.
@@ -718,5 +811,5 @@ def _duckduckgo(query: str, limit: int) -> list[dict[str, str]]:
 def fetch_page(url: str) -> str:
     if not is_fetchable_url(url):
         raise ValueError(f"not a public http(s) URL: {url}")
-    html = _get(url, opener=_page_opener, page=True)
-    return html_to_text(html)
+    # The page's visible text: read as HTML, unless it was sent as plain text.
+    return _get(url, opener=_page_opener, page=True)

@@ -226,10 +226,11 @@ SOURCES_PER_CLAIM = 3
 
 # Cache folder for the text of fetched pages. Raise its number when a
 # change to fetch_page or html_to_text gives cached pages other text, as
-# reading a page by its byte order mark and more block tags did (v2) and
-# leaving out hidden elements did (v3), so they are fetched again. Search
+# reading a page by its byte order mark and more block tags did (v2),
+# leaving out hidden elements did (v3) and reading a text/plain page as
+# written, not as HTML, did (v4), so they are fetched again. Search
 # results, transcripts and replies stay.
-PAGE_CACHE = "page-v3"
+PAGE_CACHE = "page-v4"
 
 
 def estimate_calls(
